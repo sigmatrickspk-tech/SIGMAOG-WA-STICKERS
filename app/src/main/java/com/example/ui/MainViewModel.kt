@@ -1,0 +1,625 @@
+package com.example.ui
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.ai.GeminiStickerService
+import com.example.ai.VinglishCaptionIdea
+import com.example.audio.MemeSoundEffect
+import com.example.audio.VoiceStickerManager
+import com.example.data.AdBannerEntity
+import com.example.data.AppSettings
+import com.example.data.PackWithStickers
+import com.example.data.PreferencesManager
+import com.example.data.RealInternetMeme
+import com.example.data.RealMemeApiService
+import com.example.data.StickerAiStyle
+import com.example.data.StickerAnimationStyle
+import com.example.data.StickerCutoutShape
+import com.example.data.StickerEntity
+import com.example.data.StickerRepository
+import com.example.data.SupportTicketEntity
+import com.example.firebase.CloudAdBanner
+import com.example.firebase.FirestoreAdminRepository
+import com.example.security.SecurityUtils
+import com.example.whatsapp.WhatsAppExportResult
+import com.example.whatsapp.WhatsAppExporter
+import com.example.worker.TrendWorkScheduler
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val TAG = "SigmaOGViewModel"
+
+enum class DiscoverFilter(val label: String) {
+    ALL("All Packs"),
+    REAL_MEMES("Real Memes"),
+    VOICED("Real SFX + Voice"),
+    ANIMATED("Animated"),
+    DESI_MEMES("Desi Vinglish"),
+    TRENDING("Viral Trends"),
+    OFFLINE("Offline")
+}
+
+sealed interface AiImageGenUiState {
+    data object Idle : AiImageGenUiState
+    data class Loading(val statusLabel: String) : AiImageGenUiState
+    data class Success(val bitmap: Bitmap, val promptUsed: String) : AiImageGenUiState
+    data class Error(val message: String) : AiImageGenUiState
+}
+
+sealed interface VinglishIdeasUiState {
+    data object Idle : VinglishIdeasUiState
+    data object Loading : VinglishIdeasUiState
+    data class Success(val ideas: List<VinglishCaptionIdea>) : VinglishIdeasUiState
+    data class Error(val message: String) : VinglishIdeasUiState
+}
+
+sealed interface TrendScanUiState {
+    data object Idle : TrendScanUiState
+    data object Scanning : TrendScanUiState
+    data class Success(val packsAdded: Int) : TrendScanUiState
+    data class Error(val message: String) : TrendScanUiState
+}
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val appContext = application.applicationContext
+    private val repository = StickerRepository(appContext)
+    private val cloudRepo = FirestoreAdminRepository(appContext)
+    private val realMemeApi = RealMemeApiService()
+    private val preferences = PreferencesManager(appContext)
+    private val aiService = GeminiStickerService()
+    val voiceManager = VoiceStickerManager(appContext)
+
+    val allPacks: StateFlow<List<PackWithStickers>> = repository.allPacks
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val publishedPacks: StateFlow<List<PackWithStickers>> = allPacks
+        .map { packs ->
+            packs
+                .filter { it.pack.isPublished }
+                .map { pws -> pws.copy(stickers = pws.publishedStickers) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _cloudBanners = MutableStateFlow<List<CloudAdBanner>>(emptyList())
+
+    // Merge Firestore active banners (if any) with local active banners for instant offline + cloud sync
+    val activeBanners: StateFlow<List<AdBannerEntity>> = combine(
+        repository.activeBanners,
+        _cloudBanners
+    ) { local, cloud ->
+        if (cloud.isNotEmpty()) {
+            val mappedCloud = cloud.filter { it.active }.map { cb ->
+                AdBannerEntity(
+                    id = cb.id,
+                    title = cb.title,
+                    subtitle = cb.subtitle,
+                    ctaText = cb.ctaText,
+                    clickUrl = cb.clickUrl,
+                    networkType = cb.networkType,
+                    adUnitOrZoneId = cb.adUnitOrZoneId,
+                    accentColorHex = cb.accentColorHex,
+                    isActive = cb.active,
+                    sortOrder = cb.sortOrder,
+                    createdAt = (cb.createdAt?.seconds ?: 0L) * 1000L
+                )
+            }
+            val cloudIds = mappedCloud.map { it.id }.toSet()
+            mappedCloud + local.filter { it.id !in cloudIds }
+        } else {
+            local
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val supportTickets: StateFlow<List<SupportTicketEntity>> = repository.supportTickets
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val settings: StateFlow<AppSettings> = preferences.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettings())
+
+    private val _realInternetMemes = MutableStateFlow<List<RealInternetMeme>>(emptyList())
+    val realInternetMemes: StateFlow<List<RealInternetMeme>> = _realInternetMemes.asStateFlow()
+
+    private val _isLoadingRealMemes = MutableStateFlow(false)
+    val isLoadingRealMemes: StateFlow<Boolean> = _isLoadingRealMemes.asStateFlow()
+
+    private val _savingMemeId = MutableStateFlow<String?>(null)
+    val savingMemeId: StateFlow<String?> = _savingMemeId.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _selectedFilter = MutableStateFlow(DiscoverFilter.ALL)
+    val selectedFilter: StateFlow<DiscoverFilter> = _selectedFilter.asStateFlow()
+
+    val filteredPacks: StateFlow<List<PackWithStickers>> = combine(
+        publishedPacks,
+        searchQuery,
+        selectedFilter
+    ) { packs, query, filter ->
+        val q = query.trim().lowercase()
+        packs.filter { pws ->
+            val p = pws.pack
+            val matchesFilter = when (filter) {
+                DiscoverFilter.ALL -> true
+                DiscoverFilter.REAL_MEMES -> p.category.contains("Real", ignoreCase = true) ||
+                    p.trendSource.contains("Real", ignoreCase = true)
+                DiscoverFilter.VOICED -> p.isVoiced
+                DiscoverFilter.ANIMATED -> p.isAnimated
+                DiscoverFilter.DESI_MEMES -> p.category.contains("Desi", ignoreCase = true) ||
+                    p.category.contains("Roast", ignoreCase = true) ||
+                    p.description.contains("Vinglish", ignoreCase = true)
+                DiscoverFilter.TRENDING -> p.isTrending
+                DiscoverFilter.OFFLINE -> p.isDownloadedOffline
+            }
+            val matchesQuery = q.isEmpty() ||
+                p.name.lowercase().contains(q) ||
+                p.category.lowercase().contains(q) ||
+                p.description.lowercase().contains(q) ||
+                pws.stickers.any {
+                    it.captionTop.lowercase().contains(q) ||
+                        it.captionBottom.lowercase().contains(q) ||
+                        it.voiceText.lowercase().contains(q)
+                }
+            matchesFilter && matchesQuery
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _downloadProgressMap = MutableStateFlow<Map<String, Float>>(emptyMap())
+    val downloadProgressMap: StateFlow<Map<String, Float>> = _downloadProgressMap.asStateFlow()
+
+    private val _offlineBytes = MutableStateFlow(0L)
+    val offlineBytes: StateFlow<Long> = _offlineBytes.asStateFlow()
+
+    private val _aiImageState = MutableStateFlow<AiImageGenUiState>(AiImageGenUiState.Idle)
+    val aiImageState: StateFlow<AiImageGenUiState> = _aiImageState.asStateFlow()
+
+    private val _vinglishIdeasState = MutableStateFlow<VinglishIdeasUiState>(VinglishIdeasUiState.Idle)
+    val vinglishIdeasState: StateFlow<VinglishIdeasUiState> = _vinglishIdeasState.asStateFlow()
+
+    private val _trendScanState = MutableStateFlow<TrendScanUiState>(TrendScanUiState.Idle)
+    val trendScanState: StateFlow<TrendScanUiState> = _trendScanState.asStateFlow()
+
+    private val _pickedPhotoBitmap = MutableStateFlow<Bitmap?>(null)
+    val pickedPhotoBitmap: StateFlow<Bitmap?> = _pickedPhotoBitmap.asStateFlow()
+
+    private val _snackbarMessage = MutableStateFlow<String?>(null)
+    val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(120L)
+            repository.ensureSeeded()
+            refreshOfflineStorageSize()
+            TrendWorkScheduler.setAutoTrendSync(appContext, settings.value.autoTrendSyncEnabled)
+        }
+        observeCloudActiveBanners()
+        viewModelScope.launch {
+            delay(250L)
+            refreshRealInternetMemes()
+        }
+    }
+
+    private fun observeCloudActiveBanners() {
+        viewModelScope.launch {
+            cloudRepo.observeAdBanners(isAdminMode = false)
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError != null) {
+                        Log.w(TAG, "Cloud banners listener warning: ${fsError.code}")
+                    } else if (error is CancellationException) {
+                        throw error
+                    }
+                }
+                .collect { banners ->
+                    _cloudBanners.value = banners
+                }
+        }
+    }
+
+    fun refreshRealInternetMemes() {
+        if (_isLoadingRealMemes.value) return
+        viewModelScope.launch {
+            _isLoadingRealMemes.value = true
+            try {
+                val memes = realMemeApi.fetchLiveRealMemes()
+                if (memes.isNotEmpty()) {
+                    _realInternetMemes.value = memes
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Real memes fetch failed: ${e.message}")
+            } finally {
+                _isLoadingRealMemes.value = false
+            }
+        }
+    }
+
+    fun previewRealMemeAudio(meme: RealInternetMeme) {
+        voiceManager.playMemeSoundEffectPreview(meme.suggestedSfx)
+    }
+
+    fun saveRealInternetMemeAsSticker(meme: RealInternetMeme, onSavedPack: (String) -> Unit = {}) {
+        if (_savingMemeId.value != null) return
+        viewModelScope.launch {
+            _savingMemeId.value = meme.id
+            try {
+                val bmp = realMemeApi.downloadMemeBitmap(meme.imageUrl)
+                if (bmp == null) {
+                    _snackbarMessage.value = "Could not download meme image. Check connection."
+                } else {
+                    val (packId, _) = repository.saveRealInternetMemeAsSticker(meme, bmp)
+                    bmp.recycle()
+                    refreshOfflineStorageSize()
+                    voiceManager.playMemeSoundEffectPreview(meme.suggestedSfx)
+                    _snackbarMessage.value = "Saved real meme to 'Live Internet Memes' pack with ${meme.suggestedSfx.displayName}!"
+                    onSavedPack(packId)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed saving internet meme sticker", e)
+                _snackbarMessage.value = "Could not save meme: ${e.localizedMessage ?: "Unknown error"}"
+            } finally {
+                _savingMemeId.value = null
+            }
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun selectFilter(filter: DiscoverFilter) {
+        _selectedFilter.value = filter
+    }
+
+    fun clearSnackbar() {
+        _snackbarMessage.value = null
+    }
+
+    fun showMessage(message: String) {
+        _snackbarMessage.value = message
+    }
+
+    fun openBannerUrl(rawUrl: String) {
+        if (rawUrl.isBlank()) return
+        val opened = SecurityUtils.openSafeExternalUrl(appContext, rawUrl)
+        if (!opened) {
+            _snackbarMessage.value = "Blocked unsafe or invalid link."
+        }
+    }
+
+    fun submitSupportTicket(userName: String, category: String, subject: String, message: String): Boolean {
+        if (subject.isBlank() || message.isBlank()) {
+            _snackbarMessage.value = "Please enter both a subject and message."
+            return false
+        }
+        viewModelScope.launch {
+            repository.submitSupportTicket(userName, category, subject, message)
+            cloudRepo.submitSupportTicket(userName, category, subject, message)
+                .onFailure { Log.w(TAG, "Cloud ticket sync skipped: ${it.message}") }
+            _snackbarMessage.value = "Support request sent to SigmaOG Admin!"
+        }
+        return true
+    }
+
+    fun downloadPackOffline(packId: String) {
+        if (_downloadProgressMap.value.containsKey(packId)) return
+        viewModelScope.launch {
+            _downloadProgressMap.value = _downloadProgressMap.value + (packId to 0.05f)
+            try {
+                repository.downloadPackOffline(packId) { progress ->
+                    _downloadProgressMap.value = _downloadProgressMap.value + (packId to progress)
+                }
+                refreshOfflineStorageSize()
+                _snackbarMessage.value = "Pack saved offline — ready for 1-click WhatsApp export!"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Offline download failed", e)
+                _snackbarMessage.value = "Offline save failed: ${e.localizedMessage ?: "Unknown error"}"
+            } finally {
+                _downloadProgressMap.value = _downloadProgressMap.value - packId
+            }
+        }
+    }
+
+    fun addPackToWhatsApp(pack: PackWithStickers) {
+        viewModelScope.launch {
+            val readyPack = if (!pack.pack.isDownloadedOffline) {
+                repository.downloadPackOffline(pack.pack.id) ?: pack
+            } else {
+                pack
+            }
+
+            when (val result = WhatsAppExporter.exportPackToWhatsApp(appContext, readyPack)) {
+                is WhatsAppExportResult.Launched -> {
+                    repository.markAddedToWhatsApp(readyPack.pack.id)
+                    preferences.incrementWhatsAppExports()
+                    _snackbarMessage.value = "Opening WhatsApp to add '${readyPack.pack.name}'!"
+                }
+                is WhatsAppExportResult.NeedMoreStickers -> {
+                    val needed = 3 - result.currentCount
+                    _snackbarMessage.value =
+                        "WhatsApp requires at least 3 stickers per pack. Add $needed more sticker(s) first!"
+                }
+                is WhatsAppExportResult.WhatsAppNotInstalled -> {
+                    repository.markAddedToWhatsApp(readyPack.pack.id)
+                    preferences.incrementWhatsAppExports()
+                    _snackbarMessage.value = if (result.fallbackShared) {
+                        "WhatsApp not detected — opened Share Sheet instead!"
+                    } else {
+                        "Install WhatsApp to import '${readyPack.pack.name}' directly in 1 click."
+                    }
+                }
+                is WhatsAppExportResult.Failed -> {
+                    _snackbarMessage.value = result.message
+                }
+            }
+            refreshOfflineStorageSize()
+        }
+    }
+
+    fun shareSticker(sticker: StickerEntity, includeVoice: Boolean = false) {
+        val ok = WhatsAppExporter.shareSingleSticker(appContext, sticker, includeVoice)
+        if (!ok) {
+            _snackbarMessage.value = "Save pack offline first to share this sticker file."
+        }
+    }
+
+    fun playStickerVoice(sticker: StickerEntity) {
+        voiceManager.playStickerVoice(
+            stickerId = sticker.id,
+            voiceText = sticker.voiceText.ifBlank { "${sticker.captionTop} ${sticker.captionBottom}" },
+            voiceAudioPath = sticker.voiceAudioPath,
+            soundEffectKey = sticker.soundEffectKey
+        )
+    }
+
+    fun stopVoice() {
+        voiceManager.stopPlayback()
+    }
+
+    fun importCustomAudioClip(uri: Uri) {
+        viewModelScope.launch {
+            val path = voiceManager.importAudioUri(uri)
+            _snackbarMessage.value = if (path != null) {
+                "Real meme audio clip attached! Tap preview to listen."
+            } else {
+                "Could not import audio (max 8 MB MP3/WAV/M4A)."
+            }
+        }
+    }
+
+    fun generateAiSticker(prompt: String, style: StickerAiStyle) {
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isEmpty()) {
+            _aiImageState.value = AiImageGenUiState.Error("Enter a sticker idea first (e.g., Desi cat drinking chai).")
+            return
+        }
+        viewModelScope.launch {
+            _aiImageState.value = AiImageGenUiState.Loading("Synthesizing ${style.label} sticker (30–60s)...")
+            try {
+                val bitmap = aiService.generateStickerImage(cleanPrompt, style)
+                _aiImageState.value = AiImageGenUiState.Success(bitmap, cleanPrompt)
+            } catch (e: TimeoutCancellationException) {
+                _aiImageState.value = AiImageGenUiState.Error("Sticker generation timed out after 60 seconds. Please retry.")
+            } catch (e: QuotaExceededException) {
+                _aiImageState.value = AiImageGenUiState.Error("AI image quota reached. Please try again shortly.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI sticker generation failed", e)
+                _aiImageState.value = AiImageGenUiState.Error(e.localizedMessage ?: "AI sticker generation failed.")
+            }
+        }
+    }
+
+    fun remixPickedPhotoWithAi(style: StickerAiStyle, instruction: String) {
+        val source = _pickedPhotoBitmap.value
+        if (source == null) {
+            _snackbarMessage.value = "Pick a photo first to remix with AI!"
+            return
+        }
+        viewModelScope.launch {
+            _aiImageState.value = AiImageGenUiState.Loading("Remixing your photo into ${style.label} sticker...")
+            try {
+                val remixed = aiService.remixPhotoAsSticker(source, style, instruction)
+                _pickedPhotoBitmap.value = remixed
+                _aiImageState.value = AiImageGenUiState.Success(remixed, instruction.ifBlank { style.label })
+                _snackbarMessage.value = "AI sticker remix ready! Add Vinglish text & save to pack."
+            } catch (e: TimeoutCancellationException) {
+                _aiImageState.value = AiImageGenUiState.Error("AI remix timed out after 60 seconds.")
+            } catch (e: QuotaExceededException) {
+                _aiImageState.value = AiImageGenUiState.Error("Rate limit exceeded. Try again shortly.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Photo AI remix failed", e)
+                _aiImageState.value = AiImageGenUiState.Error(e.localizedMessage ?: "Photo remix failed.")
+            }
+        }
+    }
+
+    fun generateVinglishCaptionIdeas(topic: String) {
+        val clean = topic.trim().ifBlank { "Desi friends group chat banter" }
+        viewModelScope.launch {
+            _vinglishIdeasState.value = VinglishIdeasUiState.Loading
+            try {
+                val ideas = aiService.generateVinglishCaptions(clean)
+                _vinglishIdeasState.value = VinglishIdeasUiState.Success(ideas)
+            } catch (e: TimeoutCancellationException) {
+                _vinglishIdeasState.value = VinglishIdeasUiState.Error("Caption generation timed out.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Vinglish caption generation failed", e)
+                _vinglishIdeasState.value = VinglishIdeasUiState.Error(
+                    e.localizedMessage ?: "Could not generate Vinglish captions."
+                )
+            }
+        }
+    }
+
+    fun loadPickedPhoto(uri: Uri) {
+        viewModelScope.launch {
+            val bitmap = withContext(Dispatchers.IO) {
+                repository.renderer.decodeUriToBitmap(uri)
+            }
+            if (bitmap != null) {
+                _pickedPhotoBitmap.value = bitmap
+            } else {
+                _snackbarMessage.value = "Could not load selected image."
+            }
+        }
+    }
+
+    fun saveStudioSticker(
+        sourceBitmap: Bitmap,
+        targetPackId: String?,
+        newPackName: String?,
+        shape: StickerCutoutShape,
+        captionTop: String,
+        captionBottom: String,
+        textColorHex: String,
+        borderColorHex: String,
+        voiceText: String,
+        voiceAudioPath: String,
+        emojis: String,
+        animationStyle: StickerAnimationStyle,
+        soundEffectKey: String = MemeSoundEffect.VINE_BOOM.key,
+        onSaved: (packId: String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            try {
+                val resolvedPackId = when {
+                    !targetPackId.isNullOrBlank() -> targetPackId
+                    !newPackName.isNullOrBlank() -> repository.createCustomPack(newPackName).id
+                    else -> {
+                        val existingCustom = allPacks.value.firstOrNull { it.pack.isUserCreated }
+                        existingCustom?.pack?.id ?: repository.createCustomPack("My SigmaOG Pack").id
+                    }
+                }
+                repository.saveCustomStickerToPack(
+                    packId = resolvedPackId,
+                    sourceBitmap = sourceBitmap,
+                    shape = shape,
+                    captionTop = captionTop,
+                    captionBottom = captionBottom,
+                    textColorHex = textColorHex,
+                    borderColorHex = borderColorHex,
+                    voiceText = voiceText,
+                    voiceAudioPath = voiceAudioPath,
+                    emojis = emojis,
+                    animationStyle = animationStyle,
+                    soundEffectKey = soundEffectKey
+                )
+                voiceManager.clearRecordedVoice()
+                refreshOfflineStorageSize()
+                _snackbarMessage.value = "Custom voiced sticker saved offline & ready for WhatsApp!"
+                onSaved(resolvedPackId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed saving custom sticker", e)
+                _snackbarMessage.value = "Save failed: ${e.localizedMessage ?: "Unknown error"}"
+            }
+        }
+    }
+
+    fun createNewCustomPack(name: String, publisher: String) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            repository.createCustomPack(name = name, publisher = publisher)
+            _snackbarMessage.value = "Created pack '$name'! Add 3+ stickers to export to WhatsApp."
+        }
+    }
+
+    fun deletePack(packId: String) {
+        viewModelScope.launch {
+            repository.deletePack(packId)
+            refreshOfflineStorageSize()
+            _snackbarMessage.value = "Sticker pack removed."
+        }
+    }
+
+    fun deleteSticker(sticker: StickerEntity) {
+        viewModelScope.launch {
+            repository.deleteSticker(sticker.id, sticker.imagePath)
+            refreshOfflineStorageSize()
+            _snackbarMessage.value = "Sticker deleted."
+        }
+    }
+
+    fun scanViralTrendsNow() {
+        if (_trendScanState.value is TrendScanUiState.Scanning) return
+        viewModelScope.launch {
+            _trendScanState.value = TrendScanUiState.Scanning
+            try {
+                val existingNames = allPacks.value.map { it.pack.name }
+                val discovered = aiService.discoverTrendingStickerPacks(existingNames)
+                val added = repository.ingestDiscoveredTrends(discovered)
+                preferences.recordTrendSyncTimestamp()
+                refreshOfflineStorageSize()
+                _trendScanState.value = TrendScanUiState.Success(added)
+                _snackbarMessage.value = if (added > 0) {
+                    "Discovered $added new viral voiced sticker packs & saved offline!"
+                } else {
+                    "Trend radar scanned — all latest packs are already up to date!"
+                }
+            } catch (e: TimeoutCancellationException) {
+                _trendScanState.value = TrendScanUiState.Error("Trend radar timed out. Please retry.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Manual trend scan failed", e)
+                _trendScanState.value = TrendScanUiState.Error(
+                    e.localizedMessage ?: "Could not scan trends right now."
+                )
+            }
+        }
+    }
+
+    fun toggleAutoTrendSync(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setAutoTrendSync(enabled)
+            TrendWorkScheduler.setAutoTrendSync(appContext, enabled)
+            _snackbarMessage.value = if (enabled) {
+                "Background Auto-Trend Radar enabled (scans every 6h)."
+            } else {
+                "Background Auto-Trend Radar paused."
+            }
+        }
+    }
+
+    private suspend fun refreshOfflineStorageSize() {
+        _offlineBytes.value = repository.calculateOfflineBytes()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        voiceManager.release()
+    }
+}

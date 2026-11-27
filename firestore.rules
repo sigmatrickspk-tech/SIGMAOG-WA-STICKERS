@@ -1,0 +1,217 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // DEFAULT DENY CATCH-ALL
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // HELPER FUNCTIONS
+    // ===============================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrapAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email == 'flyerup11hannan1@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() ||
+        (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 100 &&
+        id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalHttpsUrl(val) {
+      return val is string && (
+        val.size() == 0 ||
+        (val.size() <= 500 && val.matches('^https://[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(/.*)?$'))
+      );
+    }
+
+    function isValidHexColor(val) {
+      return val is string && val.matches('^#[0-9A-Fa-f]{6}$');
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp && val <= request.time;
+    }
+
+    // ===============================================================
+    // DOMAIN VALIDATORS
+    // ===============================================================
+    function isValidStickerPackFields(data) {
+      return data.keys().hasAll([
+          'name', 'publisher', 'category', 'description', 'published',
+          'voiced', 'animated', 'trending', 'trendSource', 'trendHeatScore',
+          'stickerCount', 'sampleCaption', 'soundEffectKey', 'createdBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'publisher', 'category', 'description', 'published',
+          'voiced', 'animated', 'trending', 'trendSource', 'trendHeatScore',
+          'stickerCount', 'sampleCaption', 'soundEffectKey', 'createdBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.name, 1, 60) &&
+        isValidString(data.publisher, 1, 60) &&
+        isValidString(data.category, 1, 40) &&
+        isValidString(data.description, 0, 240) &&
+        data.published is bool &&
+        data.voiced is bool &&
+        data.animated is bool &&
+        data.trending is bool &&
+        isValidString(data.trendSource, 0, 40) &&
+        data.trendHeatScore is int && data.trendHeatScore >= 0 && data.trendHeatScore <= 100 &&
+        data.stickerCount is int && data.stickerCount >= 0 && data.stickerCount <= 60 &&
+        isValidString(data.sampleCaption, 0, 80) &&
+        isValidString(data.soundEffectKey, 0, 40) &&
+        isValidString(data.createdBy, 1, 128) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStickerPackCreate(data) {
+      return isValidStickerPackFields(data) &&
+        data.createdBy == request.auth.uid;
+    }
+
+    function isValidStickerPackUpdate(newData, oldData) {
+      return isValidStickerPackFields(newData) &&
+        newData.createdBy == oldData.createdBy &&
+        newData.createdAt == oldData.createdAt &&
+        newData.diff(oldData).affectedKeys().hasOnly([
+          'name', 'publisher', 'category', 'description', 'published',
+          'voiced', 'animated', 'trending', 'trendSource', 'trendHeatScore',
+          'stickerCount', 'sampleCaption', 'soundEffectKey', 'updatedAt'
+        ]);
+    }
+
+    function isValidAdBannerFields(data) {
+      return data.keys().hasAll([
+          'title', 'subtitle', 'ctaText', 'clickUrl', 'networkType',
+          'adUnitOrZoneId', 'accentColorHex', 'active', 'sortOrder',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'subtitle', 'ctaText', 'clickUrl', 'networkType',
+          'adUnitOrZoneId', 'accentColorHex', 'active', 'sortOrder',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.title, 1, 100) &&
+        isValidString(data.subtitle, 0, 240) &&
+        isValidString(data.ctaText, 1, 30) &&
+        isValidOptionalHttpsUrl(data.clickUrl) &&
+        data.networkType in ['TEXT_PROMO', 'ADSENSE', 'MONETAG'] &&
+        isValidString(data.adUnitOrZoneId, 0, 120) &&
+        isValidHexColor(data.accentColorHex) &&
+        data.active is bool &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAdBannerUpdate(newData, oldData) {
+      return isValidAdBannerFields(newData) &&
+        newData.createdAt == oldData.createdAt &&
+        newData.diff(oldData).affectedKeys().hasOnly([
+          'title', 'subtitle', 'ctaText', 'clickUrl', 'networkType',
+          'adUnitOrZoneId', 'accentColorHex', 'active', 'sortOrder', 'updatedAt'
+        ]);
+    }
+
+    function isValidTicketFields(data) {
+      return data.keys().hasAll([
+          'userId', 'userName', 'category', 'subject', 'message',
+          'adminReply', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'userName', 'category', 'subject', 'message',
+          'adminReply', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.userId, 1, 128) &&
+        isValidString(data.userName, 1, 60) &&
+        isValidString(data.category, 1, 40) &&
+        isValidString(data.subject, 1, 120) &&
+        isValidString(data.message, 1, 1000) &&
+        isValidString(data.adminReply, 0, 1000) &&
+        data.status in ['OPEN', 'REPLIED', 'RESOLVED'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTicketCreate(data) {
+      return isValidTicketFields(data) &&
+        data.userId == request.auth.uid &&
+        data.status == 'OPEN' &&
+        data.adminReply == '';
+    }
+
+    function isValidTicketAdminUpdate(newData, oldData) {
+      return isValidTicketFields(newData) &&
+        newData.userId == oldData.userId &&
+        newData.userName == oldData.userName &&
+        newData.category == oldData.category &&
+        newData.subject == oldData.subject &&
+        newData.message == oldData.message &&
+        newData.createdAt == oldData.createdAt &&
+        newData.diff(oldData).affectedKeys().hasOnly([
+          'adminReply', 'status', 'updatedAt'
+        ]);
+    }
+
+    // ===============================================================
+    // COLLECTION RULES
+    // ===============================================================
+    match /sticker_packs/{packId} {
+      allow get: if isSignedIn() && (existing().published == true || isAdmin());
+      allow list: if isSignedIn() && (existing().published == true || isBootstrapAdmin());
+      allow create: if isAdmin() && isValidId(packId) && isValidStickerPackCreate(incoming());
+      allow update: if isAdmin() && isValidStickerPackUpdate(incoming(), existing());
+      allow delete: if isAdmin();
+    }
+
+    match /ad_banners/{bannerId} {
+      allow get: if isSignedIn() && (existing().active == true || isAdmin());
+      allow list: if isSignedIn() && (existing().active == true || isBootstrapAdmin());
+      allow create: if isAdmin() && isValidId(bannerId) && isValidAdBannerFields(incoming());
+      allow update: if isAdmin() && isValidAdBannerUpdate(incoming(), existing());
+      allow delete: if isAdmin();
+    }
+
+    match /support_tickets/{ticketId} {
+      allow get: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isBootstrapAdmin());
+      allow create: if isSignedIn() && isValidId(ticketId) && isValidTicketCreate(incoming());
+      allow update: if isAdmin() && isValidTicketAdminUpdate(incoming(), existing());
+      allow delete: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && request.auth.uid == adminUid;
+      allow list, write: if false;
+    }
+  }
+}

@@ -1,0 +1,533 @@
+package com.example.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Build
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import androidx.core.content.res.ResourcesCompat
+import com.example.R
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
+
+/**
+ * Generates authentic WhatsApp-compliant 512x512 WebP (<100KB) stickers
+ * and 96x96 PNG (<50KB) tray icons for offline storage & StickerContentProvider export.
+ */
+class StickerAssetRenderer(private val context: Context) {
+
+    companion object {
+        const val STICKER_SIZE = 512
+        const val TRAY_ICON_SIZE = 96
+        const val MAX_STICKER_BYTES = 98_000
+    }
+
+    private val displayTypeface: Typeface by lazy {
+        runCatching {
+            ResourcesCompat.getFont(context, R.font.space_grotesk)
+        }.getOrNull() ?: Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+
+    fun getPackDir(packId: String): File {
+        val dir = File(context.filesDir, "sticker_packs/$packId")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    fun getStickerFile(packId: String, fileName: String): File =
+        File(getPackDir(packId), fileName)
+
+    fun getTrayIconFile(packId: String): File =
+        File(getPackDir(packId), "tray_icon.png")
+
+    /**
+     * Renders a vibrant die-cut Vinglish meme sticker to a 512x512 WebP file on disk.
+     */
+    fun renderMemeStickerToWebP(
+        sticker: StickerEntity,
+        isVoiced: Boolean,
+        isAnimated: Boolean
+    ): File {
+        val outFile = getStickerFile(sticker.packId, sticker.fileName)
+        val bitmap = createMemeStickerBitmap(sticker, isVoiced, isAnimated)
+        writeWhatsAppWebP(bitmap, outFile)
+        bitmap.recycle()
+        return outFile
+    }
+
+    /**
+     * Renders a user photo or AI-generated bitmap with die-cut sticker border and optional Vinglish text.
+     */
+    fun renderBitmapStickerToWebP(
+        sourceBitmap: Bitmap,
+        packId: String,
+        fileName: String,
+        shape: StickerCutoutShape,
+        topCaption: String,
+        bottomCaption: String,
+        textColorHex: String = "#FFFFFF",
+        borderColorHex: String = "#FFFFFF"
+    ): File {
+        val outFile = getStickerFile(packId, fileName)
+        val composed = composeCustomBitmapSticker(
+            source = sourceBitmap,
+            shape = shape,
+            topCaption = topCaption,
+            bottomCaption = bottomCaption,
+            textColorHex = textColorHex,
+            borderColorHex = borderColorHex
+        )
+        writeWhatsAppWebP(composed, outFile)
+        composed.recycle()
+        return outFile
+    }
+
+    /**
+     * Generates a 96x96 PNG tray icon required by WhatsApp for each sticker pack.
+     */
+    fun generateTrayIcon(packId: String, sourceFile: File?, fallbackDrawableName: String): File {
+        val trayFile = getTrayIconFile(packId)
+        val srcBitmap: Bitmap? = when {
+            sourceFile != null && sourceFile.exists() -> BitmapFactory.decodeFile(sourceFile.absolutePath)
+            fallbackDrawableName.isNotBlank() -> decodeBundledDrawable(fallbackDrawableName)
+            else -> null
+        }
+
+        val tray = Bitmap.createBitmap(TRAY_ICON_SIZE, TRAY_ICON_SIZE, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(tray)
+        if (srcBitmap != null) {
+            val scaled = centerCropBitmap(srcBitmap, TRAY_ICON_SIZE, TRAY_ICON_SIZE)
+            val clipPath = Path().apply {
+                addRoundRect(
+                    RectF(4f, 4f, TRAY_ICON_SIZE - 4f, TRAY_ICON_SIZE - 4f),
+                    24f, 24f, Path.Direction.CW
+                )
+            }
+            canvas.save()
+            canvas.clipPath(clipPath)
+            canvas.drawBitmap(scaled, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            canvas.restore()
+
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 5f
+                color = Color.WHITE
+            }
+            canvas.drawPath(clipPath, borderPaint)
+            scaled.recycle()
+            srcBitmap.recycle()
+        } else {
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#25D366")
+            }
+            canvas.drawCircle(48f, 48f, 44f, bgPaint)
+        }
+
+        FileOutputStream(trayFile).use { fos ->
+            tray.compress(Bitmap.CompressFormat.PNG, 100, fos)
+        }
+        tray.recycle()
+        return trayFile
+    }
+
+    fun decodeUriToBitmap(uri: Uri): Bitmap? {
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeStream(stream, null, options)
+                val maxDim = maxOf(options.outWidth, options.outHeight)
+                var sample = 1
+                while (maxDim / sample > 1024) sample *= 2
+                context.contentResolver.openInputStream(uri)?.use { decodeStream ->
+                    BitmapFactory.decodeStream(
+                        decodeStream,
+                        null,
+                        BitmapFactory.Options().apply { inSampleSize = sample }
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    fun composeCustomBitmapSticker(
+        source: Bitmap,
+        shape: StickerCutoutShape,
+        topCaption: String,
+        bottomCaption: String,
+        textColorHex: String = "#FFFFFF",
+        borderColorHex: String = "#FFFFFF"
+    ): Bitmap {
+        val out = Bitmap.createBitmap(STICKER_SIZE, STICKER_SIZE, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val pad = 26f
+        val innerRect = RectF(pad, pad, STICKER_SIZE - pad, STICKER_SIZE - pad)
+        val shapePath = buildCutoutPath(innerRect, shape)
+
+        // Subtle outer drop shadow + thick vinyl die-cut white/neon border
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 22f
+            strokeJoin = Paint.Join.ROUND
+            color = runCatching { Color.parseColor(borderColorHex) }.getOrDefault(Color.WHITE)
+        }
+        canvas.drawPath(shapePath, borderPaint)
+
+        // Clipped photo/AI artwork
+        val cropped = centerCropBitmap(source, STICKER_SIZE, STICKER_SIZE)
+        val saveCount = canvas.save()
+        canvas.clipPath(shapePath)
+        canvas.drawBitmap(cropped, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+
+        // Slight bottom dark scrim if caption exists so Vinglish text pops sharply
+        if (bottomCaption.isNotBlank()) {
+            val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, STICKER_SIZE * 0.60f, 0f, STICKER_SIZE.toFloat(),
+                    Color.TRANSPARENT, Color.argb(210, 10, 14, 22),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(0f, STICKER_SIZE * 0.58f, STICKER_SIZE.toFloat(), STICKER_SIZE.toFloat(), scrimPaint)
+        }
+        if (topCaption.isNotBlank()) {
+            val topScrim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, 0f, STICKER_SIZE * 0.34f,
+                    Color.argb(190, 10, 14, 22), Color.TRANSPARENT,
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(0f, 0f, STICKER_SIZE.toFloat(), STICKER_SIZE * 0.34f, topScrim)
+        }
+        canvas.restoreToCount(saveCount)
+        cropped.recycle()
+
+        // Re-stroke inner edge cleanly
+        val crispStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 10f
+            color = runCatching { Color.parseColor(borderColorHex) }.getOrDefault(Color.WHITE)
+        }
+        canvas.drawPath(shapePath, crispStroke)
+
+        val textColor = runCatching { Color.parseColor(textColorHex) }.getOrDefault(Color.WHITE)
+        if (topCaption.isNotBlank()) {
+            drawOutlinedMemeText(canvas, topCaption.uppercase(), 42f, 44f, STICKER_SIZE - 84, textColor, 46f)
+        }
+        if (bottomCaption.isNotBlank()) {
+            drawOutlinedMemeText(
+                canvas,
+                bottomCaption.uppercase(),
+                42f,
+                STICKER_SIZE - 138f,
+                STICKER_SIZE - 84,
+                textColor,
+                48f
+            )
+        }
+
+        return out
+    }
+
+    private fun createMemeStickerBitmap(
+        sticker: StickerEntity,
+        isVoiced: Boolean,
+        isAnimated: Boolean
+    ): Bitmap {
+        val out = Bitmap.createBitmap(STICKER_SIZE, STICKER_SIZE, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+
+        val accentColor = runCatching { Color.parseColor(sticker.accentColorHex) }
+            .getOrDefault(Color.parseColor("#25D366"))
+        val cardRect = RectF(24f, 24f, STICKER_SIZE - 24f, STICKER_SIZE - 24f)
+        val stickerPath = Path().apply {
+            addRoundRect(cardRect, 78f, 78f, Path.Direction.CW)
+        }
+
+        // Die-cut white outer sticker outline
+        val dieCutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 24f
+            color = Color.WHITE
+        }
+        canvas.drawPath(stickerPath, dieCutPaint)
+
+        // Clipped vibrant interior
+        canvas.save()
+        canvas.clipPath(stickerPath)
+
+        val bgDrawable = if (sticker.bgDrawableName.isNotBlank()) {
+            decodeBundledDrawable(sticker.bgDrawableName)
+        } else null
+
+        if (bgDrawable != null) {
+            val cropped = centerCropBitmap(bgDrawable, STICKER_SIZE, STICKER_SIZE)
+            canvas.drawBitmap(cropped, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            cropped.recycle()
+            bgDrawable.recycle()
+
+            // Rich dark gradient overlay so bold Vinglish punchline reads crisply
+            val overlay = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, 0f, STICKER_SIZE.toFloat(),
+                    intArrayOf(
+                        Color.argb(120, 11, 14, 20),
+                        Color.argb(55, 11, 14, 20),
+                        Color.argb(225, 11, 14, 20)
+                    ),
+                    floatArrayOf(0f, 0.45f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(cardRect, overlay)
+        } else {
+            val darkerAccent = blendColor(accentColor, Color.parseColor("#0B0E14"), 0.72f)
+            val gradPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, STICKER_SIZE.toFloat(), STICKER_SIZE.toFloat(),
+                    accentColor, darkerAccent, Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(cardRect, gradPaint)
+
+            // Stylized comic halftone burst circles
+            val burstPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(42, 255, 255, 255)
+            }
+            canvas.drawCircle(STICKER_SIZE * 0.82f, STICKER_SIZE * 0.22f, 110f, burstPaint)
+            canvas.drawCircle(STICKER_SIZE * 0.16f, STICKER_SIZE * 0.80f, 95f, burstPaint)
+
+            // Bold comic speed lines / accent stripe
+            val stripePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(55, 11, 14, 20)
+                style = Paint.Style.FILL
+            }
+            val ribbon = Path().apply {
+                moveTo(0f, STICKER_SIZE * 0.62f)
+                lineTo(STICKER_SIZE.toFloat(), STICKER_SIZE * 0.50f)
+                lineTo(STICKER_SIZE.toFloat(), STICKER_SIZE.toFloat())
+                lineTo(0f, STICKER_SIZE.toFloat())
+                close()
+            }
+            canvas.drawPath(ribbon, stripePaint)
+        }
+
+        // Giant expressive center emoji badge when no custom photo background
+        val primaryEmoji = sticker.emojis.split(",").firstOrNull()?.trim().orEmpty().ifBlank { "🔥" }
+        if (bgDrawable == null) {
+            val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = 152f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(primaryEmoji, STICKER_SIZE / 2f, 215f, emojiPaint)
+        }
+
+        // Top corner badges for Voiced / Animated
+        if (isVoiced) {
+            drawCornerPill(canvas, "VOICED", 46f, 44f, Color.parseColor("#FFB300"), Color.parseColor("#1A1200"))
+        }
+        if (isAnimated) {
+            drawCornerPill(canvas, "LIVE FX", STICKER_SIZE - 166f, 44f, Color.parseColor("#FF3B8D"), Color.WHITE)
+        }
+
+        // Bold Vinglish Main Text
+        val topY = if (bgDrawable == null) 256f else 286f
+        drawOutlinedMemeText(
+            canvas = canvas,
+            text = sticker.captionTop.uppercase(),
+            x = 40f,
+            y = topY,
+            width = STICKER_SIZE - 80,
+            fillColor = Color.WHITE,
+            textSizePx = if (sticker.captionTop.length > 16) 44f else 54f
+        )
+
+        if (sticker.captionBottom.isNotBlank()) {
+            drawOutlinedMemeText(
+                canvas = canvas,
+                text = sticker.captionBottom.uppercase(),
+                x = 40f,
+                y = STICKER_SIZE - 116f,
+                width = STICKER_SIZE - 80,
+                fillColor = Color.parseColor("#FFB300"),
+                textSizePx = 38f
+            )
+        }
+
+        canvas.restore()
+
+        // Crisp inner colored rim + outer white border polish
+        val innerAccent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 8f
+            color = accentColor
+        }
+        canvas.drawRoundRect(
+            RectF(30f, 30f, STICKER_SIZE - 30f, STICKER_SIZE - 30f),
+            72f, 72f, innerAccent
+        )
+
+        return out
+    }
+
+    private fun drawCornerPill(
+        canvas: Canvas,
+        label: String,
+        left: Float,
+        top: Float,
+        bgColor: Int,
+        textColor: Int
+    ) {
+        val pillRect = RectF(left, top, left + 120f, top + 40f)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgColor }
+        canvas.drawRoundRect(pillRect, 20f, 20f, bgPaint)
+
+        val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = textColor
+            textSize = 21f
+            typeface = Typeface.create(displayTypeface, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val textY = pillRect.centerY() - (txtPaint.descent() + txtPaint.ascent()) / 2f
+        canvas.drawText(label, pillRect.centerX(), textY, txtPaint)
+    }
+
+    private fun drawOutlinedMemeText(
+        canvas: Canvas,
+        text: String,
+        x: Float,
+        y: Float,
+        width: Int,
+        fillColor: Int,
+        textSizePx: Float
+    ) {
+        val strokePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(displayTypeface, Typeface.BOLD)
+            textSize = textSizePx
+            style = Paint.Style.STROKE
+            strokeWidth = 14f
+            strokeJoin = Paint.Join.ROUND
+            color = Color.parseColor("#0B0E14")
+        }
+        val fillPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(displayTypeface, Typeface.BOLD)
+            textSize = textSizePx
+            style = Paint.Style.FILL
+            color = fillColor
+        }
+
+        val strokeLayout = StaticLayout.Builder.obtain(text, 0, text.length, strokePaint, width)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setMaxLines(2)
+            .build()
+        val fillLayout = StaticLayout.Builder.obtain(text, 0, text.length, fillPaint, width)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setMaxLines(2)
+            .build()
+
+        canvas.save()
+        canvas.translate(x, y)
+        strokeLayout.draw(canvas)
+        fillLayout.draw(canvas)
+        canvas.restore()
+    }
+
+    private fun buildCutoutPath(rect: RectF, shape: StickerCutoutShape): Path {
+        return Path().apply {
+            when (shape) {
+                StickerCutoutShape.ROUNDED_BADGE -> addRoundRect(rect, 84f, 84f, Path.Direction.CW)
+                StickerCutoutShape.CIRCLE -> addOval(rect, Path.Direction.CW)
+                StickerCutoutShape.SQUIRCLE -> addRoundRect(rect, 145f, 145f, Path.Direction.CW)
+                StickerCutoutShape.FULL_FRAME -> addRoundRect(rect, 28f, 28f, Path.Direction.CW)
+                StickerCutoutShape.HEXAGON -> {
+                    val cx = rect.centerX()
+                    val cy = rect.centerY()
+                    val radius = min(rect.width(), rect.height()) / 2f
+                    for (i in 0 until 6) {
+                        val angleRad = Math.toRadians((60 * i - 30).toDouble())
+                        val px = cx + radius * cos(angleRad).toFloat()
+                        val py = cy + radius * sin(angleRad).toFloat()
+                        if (i == 0) moveTo(px, py) else lineTo(px, py)
+                    }
+                    close()
+                }
+            }
+        }
+    }
+
+    private fun decodeBundledDrawable(name: String): Bitmap? {
+        val resId = context.resources.getIdentifier(name, "drawable", context.packageName)
+        if (resId == 0) return null
+        return runCatching { BitmapFactory.decodeResource(context.resources, resId) }.getOrNull()
+    }
+
+    private fun centerCropBitmap(src: Bitmap, targetW: Int, targetH: Int): Bitmap {
+        val srcRatio = src.width.toFloat() / src.height.toFloat()
+        val dstRatio = targetW.toFloat() / targetH.toFloat()
+        val srcRect = if (srcRatio > dstRatio) {
+            val newW = (src.height * dstRatio).toInt()
+            val xOff = (src.width - newW) / 2
+            Rect(xOff, 0, xOff + newW, src.height)
+        } else {
+            val newH = (src.width / dstRatio).toInt()
+            val yOff = (src.height - newH) / 2
+            Rect(0, yOff, src.width, yOff + newH)
+        }
+        val dest = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(dest)
+        canvas.drawBitmap(
+            src,
+            srcRect,
+            Rect(0, 0, targetW, targetH),
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        )
+        return dest
+    }
+
+    private fun writeWhatsAppWebP(bitmap: Bitmap, outFile: File) {
+        val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            @Suppress("DEPRECATION")
+            Bitmap.CompressFormat.WEBP
+        }
+
+        var quality = 88
+        var bytes: ByteArray
+        do {
+            val stream = ByteArrayOutputStream()
+            bitmap.compress(format, quality, stream)
+            bytes = stream.toByteArray()
+            quality -= 10
+        } while (bytes.size > MAX_STICKER_BYTES && quality >= 30)
+
+        outFile.parentFile?.mkdirs()
+        FileOutputStream(outFile).use { it.write(bytes) }
+    }
+
+    private fun blendColor(color1: Int, color2: Int, ratio: Float): Int {
+        val inv = 1f - ratio
+        val r = (Color.red(color1) * inv + Color.red(color2) * ratio).toInt()
+        val g = (Color.green(color1) * inv + Color.green(color2) * ratio).toInt()
+        val b = (Color.blue(color1) * inv + Color.blue(color2) * ratio).toInt()
+        return Color.rgb(r, g, b)
+    }
+}

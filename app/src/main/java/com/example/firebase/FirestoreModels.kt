@@ -1,0 +1,61 @@
+package com.example.firebase
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+@Keep
+@IgnoreExtraProperties
+data class CloudStickerPack(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val publisher: String = "SigmaOG Official",
+    val category: String = "Real Memes",
+    val description: String = "",
+    val published: Boolean = true,
+    val voiced: Boolean = true,
+    val animated: Boolean = true,
+    val trending: Boolean = true,
+    val trendSource: String = "Admin Drop",
+    val trendHeatScore: Int = 95,
+    val stickerCount: Int = 0,
+    val sampleCaption: String = "",
+    val soundEffectKey: String = "VINE_BOOM",
+    val createdBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudAdBanner(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val ctaText: String = "Visit Site",
+    val clickUrl: String = "",
+    val networkType: String = "TEXT_PROMO",
+    val adUnitOrZoneId: String = "",
+    val accentColorHex: String = "#25D366",
+    val active: Boolean = true,
+    val sortOrder: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudSupportTicket(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val category: String = "General",
+    val subject: String = "",
+    val message: String = "",
+    val adminReply: String = "",
+    val status: String = "OPEN",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)

@@ -1,0 +1,463 @@
+package com.example.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.FolderSpecial
+import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.FolderSpecial
+import androidx.compose.material.icons.outlined.Radar
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.StickerEntity
+import com.example.data.TicketStatus
+import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.signOutGoogleAndFirebase
+import com.example.ui.components.InteractiveStickerDialog
+import com.example.ui.screens.AdminPanelScreen
+import com.example.ui.screens.AiStudioScreen
+import com.example.ui.screens.DiscoverScreen
+import com.example.ui.screens.HelpSupportScreen
+import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.PackDetailScreen
+import com.example.ui.screens.TrendsScreen
+import com.example.ui.theme.CarbonSurface
+import com.example.ui.theme.CyberGold
+import com.example.ui.theme.ElevatedCarbon
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.WhatsAppEmerald
+import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.launch
+
+enum class AppDestination(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    DISCOVER("discover", "Discover", Icons.Filled.Explore, Icons.Outlined.Explore),
+    STUDIO("studio", "AI Studio", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome),
+    TRENDS("trends", "Trends", Icons.Filled.Radar, Icons.Outlined.Radar),
+    LIBRARY("library", "My Packs", Icons.Filled.FolderSpecial, Icons.Outlined.FolderSpecial)
+}
+
+/**
+ * Auth-gated root container. Gates Firestore-backed UI behind Google Sign-In via
+ * Credential Manager and isolates ViewModel state per signed-in UID using key(uid).
+ */
+@Composable
+fun SigmaOGApp() {
+    val auth = remember { FirebaseAuth.getInstance() }
+    var currentUid by remember { mutableStateOf(auth.currentUser?.uid) }
+
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            currentUid = firebaseAuth.currentUser?.uid
+        }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
+
+    val uid = currentUid
+    if (uid == null) {
+        AuthScreen()
+    } else {
+        key(uid) {
+            AuthenticatedSigmaOGApp(
+                uid = uid,
+                viewModel = viewModel(key = "main_$uid")
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AuthenticatedSigmaOGApp(
+    uid: String,
+    viewModel: MainViewModel
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val publishedPacks by viewModel.publishedPacks.collectAsStateWithLifecycle()
+    val filteredPacks by viewModel.filteredPacks.collectAsStateWithLifecycle()
+    val activeBanners by viewModel.activeBanners.collectAsStateWithLifecycle()
+    val realInternetMemes by viewModel.realInternetMemes.collectAsStateWithLifecycle()
+    val isLoadingRealMemes by viewModel.isLoadingRealMemes.collectAsStateWithLifecycle()
+    val savingMemeId by viewModel.savingMemeId.collectAsStateWithLifecycle()
+    val supportTickets by viewModel.supportTickets.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val downloadProgressMap by viewModel.downloadProgressMap.collectAsStateWithLifecycle()
+    val offlineBytes by viewModel.offlineBytes.collectAsStateWithLifecycle()
+    val aiImageState by viewModel.aiImageState.collectAsStateWithLifecycle()
+    val vinglishIdeasState by viewModel.vinglishIdeasState.collectAsStateWithLifecycle()
+    val trendScanState by viewModel.trendScanState.collectAsStateWithLifecycle()
+    val pickedPhotoBitmap by viewModel.pickedPhotoBitmap.collectAsStateWithLifecycle()
+    val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+
+    val playingStickerId by viewModel.voiceManager.playingStickerId.collectAsStateWithLifecycle()
+    val isRecordingVoice by viewModel.voiceManager.isRecording.collectAsStateWithLifecycle()
+    val recordedVoicePath by viewModel.voiceManager.recordedVoicePath.collectAsStateWithLifecycle()
+
+    var currentDestination by rememberSaveable(uid) { mutableStateOf(AppDestination.DISCOVER) }
+    var openPackId by rememberSaveable(uid) { mutableStateOf<String?>(null) }
+    var showHelpSupport by rememberSaveable(uid) { mutableStateOf(false) }
+    var showAdminPanel by rememberSaveable(uid) { mutableStateOf(false) }
+    var previewSticker by remember { mutableStateOf<StickerEntity?>(null) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(snackbarMessage) {
+        val msg = snackbarMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearSnackbar()
+        }
+    }
+
+    val openTicketsCount = remember(supportTickets) {
+        supportTickets.count { it.status == TicketStatus.OPEN.name }
+    }
+
+    val openPack = remember(openPackId, publishedPacks) {
+        publishedPacks.firstOrNull { it.pack.id == openPackId }
+    }
+
+    // Interactive WhatsApp-style animated + real SFX voiced sticker preview dialog
+    previewSticker?.let { sticker ->
+        InteractiveStickerDialog(
+            sticker = sticker,
+            isPlayingVoice = playingStickerId == sticker.id,
+            onPlayVoice = { viewModel.playStickerVoice(sticker) },
+            onStopVoice = { viewModel.stopVoice() },
+            onShareSticker = { includeVoice -> viewModel.shareSticker(sticker, includeVoice) },
+            onDismiss = { previewSticker = null }
+        )
+    }
+
+    // Scaffold-based Admin Panel driven by dedicated lazily instantiated AdminViewModel
+    if (showAdminPanel) {
+        val adminViewModel: AdminViewModel = viewModel(key = "admin_$uid")
+        AdminPanelScreen(
+            adminViewModel = adminViewModel,
+            onSignOut = {
+                showAdminPanel = false
+                scope.launch { signOutGoogleAndFirebase(context) }
+            },
+            onBack = { showAdminPanel = false }
+        )
+        return
+    }
+
+    // FAQ & Admin Support overlay
+    if (showHelpSupport) {
+        HelpSupportScreen(
+            tickets = supportTickets,
+            onSubmitTicket = viewModel::submitSupportTicket,
+            onOpenAdminPanel = {
+                showHelpSupport = false
+                showAdminPanel = true
+            },
+            onBack = { showHelpSupport = false }
+        )
+        return
+    }
+
+    // Pack Detail overlay
+    if (openPack != null) {
+        PackDetailScreen(
+            packWithStickers = openPack,
+            downloadProgress = downloadProgressMap[openPack.pack.id],
+            playingStickerId = playingStickerId,
+            onBack = { openPackId = null },
+            onAddToWhatsApp = { viewModel.addPackToWhatsApp(openPack) },
+            onDownloadOffline = { viewModel.downloadPackOffline(openPack.pack.id) },
+            onStickerTap = { sticker -> previewSticker = sticker },
+            onDeleteSticker = { sticker -> viewModel.deleteSticker(sticker) },
+            onAddMoreInStudio = {
+                openPackId = null
+                currentDestination = AppDestination.STUDIO
+            }
+        )
+        return
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 600.dp
+
+        Scaffold(
+            containerColor = ObsidianBg,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            topBar = {
+                CenterAlignedTopAppBar(
+                    title = {
+                        Text(
+                            text = "SigmaOG WA Stickers",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = { showHelpSupport = true },
+                            modifier = Modifier.testTag("top_help_support_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                                contentDescription = "FAQ and Admin Support",
+                                tint = WhatsAppEmerald
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { showAdminPanel = true },
+                            modifier = Modifier.testTag("top_admin_panel_btn")
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (openTicketsCount > 0) {
+                                        Badge { Text(openTicketsCount.toString()) }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AdminPanelSettings,
+                                    contentDescription = "Open Admin Panel",
+                                    tint = CyberGold
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                        containerColor = ObsidianBg
+                    )
+                )
+            },
+            snackbarHost = {
+                SnackbarHost(hostState = snackbarHostState) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        containerColor = ElevatedCarbon,
+                        contentColor = Color.White,
+                        actionColor = WhatsAppEmerald
+                    )
+                }
+            },
+            bottomBar = {
+                if (!useNavRail) {
+                    NavigationBar(
+                        containerColor = CarbonSurface,
+                        tonalElevation = 6.dp
+                    ) {
+                        AppDestination.entries.forEach { dest ->
+                            val selected = currentDestination == dest
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { currentDestination = dest },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = dest.label
+                                    )
+                                },
+                                label = { Text(dest.label, style = MaterialTheme.typography.labelMedium) },
+                                modifier = Modifier.testTag("nav_${dest.route}"),
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = Color(0xFF04210F),
+                                    selectedTextColor = WhatsAppEmerald,
+                                    indicatorColor = WhatsAppEmerald,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useNavRail) {
+                    NavigationRail(containerColor = CarbonSurface) {
+                        AppDestination.entries.forEach { dest ->
+                            val selected = currentDestination == dest
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { currentDestination = dest },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = dest.label
+                                    )
+                                },
+                                label = { Text(dest.label, style = MaterialTheme.typography.labelMedium) },
+                                modifier = Modifier.testTag("rail_${dest.route}"),
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = Color(0xFF04210F),
+                                    selectedTextColor = WhatsAppEmerald,
+                                    indicatorColor = WhatsAppEmerald
+                                )
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    when (currentDestination) {
+                        AppDestination.DISCOVER -> DiscoverScreen(
+                            packs = filteredPacks,
+                            activeBanners = activeBanners,
+                            realInternetMemes = realInternetMemes,
+                            isLoadingRealMemes = isLoadingRealMemes,
+                            savingMemeId = savingMemeId,
+                            searchQuery = searchQuery,
+                            selectedFilter = selectedFilter,
+                            autoTrendEnabled = settings.autoTrendSyncEnabled,
+                            downloadProgressMap = downloadProgressMap,
+                            playingStickerId = playingStickerId,
+                            onBannerClick = { url -> viewModel.openBannerUrl(url) },
+                            onRefreshRealMemes = viewModel::refreshRealInternetMemes,
+                            onPreviewRealMemeAudio = viewModel::previewRealMemeAudio,
+                            onSaveRealMemeAsSticker = { meme ->
+                                viewModel.saveRealInternetMemeAsSticker(meme)
+                            },
+                            onSearchChange = viewModel::updateSearchQuery,
+                            onSelectFilter = viewModel::selectFilter,
+                            onOpenPack = { openPackId = it },
+                            onAddToWhatsApp = viewModel::addPackToWhatsApp,
+                            onDownloadOffline = viewModel::downloadPackOffline,
+                            onStickerTap = { previewSticker = it },
+                            onNavigateToStudio = { currentDestination = AppDestination.STUDIO },
+                            onNavigateToTrends = { currentDestination = AppDestination.TRENDS }
+                        )
+
+                        AppDestination.STUDIO -> AiStudioScreen(
+                            allPacks = publishedPacks,
+                            aiImageState = aiImageState,
+                            vinglishIdeasState = vinglishIdeasState,
+                            pickedPhotoBitmap = pickedPhotoBitmap,
+                            isRecordingVoice = isRecordingVoice,
+                            recordedVoicePath = recordedVoicePath,
+                            onGenerateAiSticker = viewModel::generateAiSticker,
+                            onRemixPhotoWithAi = viewModel::remixPickedPhotoWithAi,
+                            onGenerateVinglishIdeas = viewModel::generateVinglishCaptionIdeas,
+                            onPhotoPicked = viewModel::loadPickedPhoto,
+                            onImportRealAudio = viewModel::importCustomAudioClip,
+                            onStartVoiceRecord = { viewModel.voiceManager.startRecording() },
+                            onStopVoiceRecord = { viewModel.voiceManager.stopRecording() },
+                            onPreviewVoice = { text, audioPath, sfxKey ->
+                                viewModel.voiceManager.playStickerVoice(
+                                    stickerId = "studio_preview",
+                                    voiceText = text,
+                                    voiceAudioPath = audioPath,
+                                    soundEffectKey = sfxKey
+                                )
+                            },
+                            onSaveSticker = { bmp, packId, newPackName, shape, top, bottom, textHex, borderHex, voiceText, audioPath, emojis, anim, sfxKey ->
+                                viewModel.saveStudioSticker(
+                                    sourceBitmap = bmp,
+                                    targetPackId = packId,
+                                    newPackName = newPackName,
+                                    shape = shape,
+                                    captionTop = top,
+                                    captionBottom = bottom,
+                                    textColorHex = textHex,
+                                    borderColorHex = borderHex,
+                                    voiceText = voiceText,
+                                    voiceAudioPath = audioPath,
+                                    emojis = emojis,
+                                    animationStyle = anim,
+                                    soundEffectKey = sfxKey,
+                                    onSaved = { savedPackId -> openPackId = savedPackId }
+                                )
+                            },
+                            onShowMessage = viewModel::showMessage
+                        )
+
+                        AppDestination.TRENDS -> TrendsScreen(
+                            packs = publishedPacks,
+                            settings = settings,
+                            trendScanState = trendScanState,
+                            downloadProgressMap = downloadProgressMap,
+                            playingStickerId = playingStickerId,
+                            onToggleAutoSync = viewModel::toggleAutoTrendSync,
+                            onScanNow = viewModel::scanViralTrendsNow,
+                            onOpenPack = { openPackId = it },
+                            onAddToWhatsApp = viewModel::addPackToWhatsApp,
+                            onDownloadOffline = viewModel::downloadPackOffline,
+                            onStickerTap = { previewSticker = it }
+                        )
+
+                        AppDestination.LIBRARY -> LibraryScreen(
+                            allPacks = publishedPacks,
+                            settings = settings,
+                            offlineBytes = offlineBytes,
+                            downloadProgressMap = downloadProgressMap,
+                            playingStickerId = playingStickerId,
+                            onOpenPack = { openPackId = it },
+                            onAddToWhatsApp = viewModel::addPackToWhatsApp,
+                            onDownloadOffline = viewModel::downloadPackOffline,
+                            onStickerTap = { previewSticker = it },
+                            onCreatePack = viewModel::createNewCustomPack,
+                            onDeletePack = viewModel::deletePack,
+                            onGoToStudio = { currentDestination = AppDestination.STUDIO }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

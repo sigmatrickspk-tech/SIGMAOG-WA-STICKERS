@@ -1,0 +1,264 @@
+{
+  "entities": {
+    "CloudStickerPack": {
+      "title": "CloudStickerPack",
+      "description": "Admin-managed sticker pack metadata synced via Firestore for live/hidden publishing and cross-device distribution.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name of the sticker pack (1-60 chars)."
+        },
+        "publisher": {
+          "type": "string",
+          "description": "Publisher name shown in WhatsApp."
+        },
+        "category": {
+          "type": "string",
+          "description": "Category label such as Desi Memes, Real Memes, Savage Roast, Animated."
+        },
+        "description": {
+          "type": "string",
+          "description": "Short pack summary."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Whether the pack is LIVE (true) or HIDDEN (false) for end users."
+        },
+        "voiced": {
+          "type": "boolean",
+          "description": "Whether stickers include voiced audio drops or meme SFX."
+        },
+        "animated": {
+          "type": "boolean",
+          "description": "Whether stickers include interactive animations."
+        },
+        "trending": {
+          "type": "boolean",
+          "description": "Whether pack is featured as trending."
+        },
+        "trendSource": {
+          "type": "string",
+          "description": "Origin tag such as Reels & Shorts, Real Internet Memes, or Admin Drop."
+        },
+        "trendHeatScore": {
+          "type": "integer",
+          "description": "Popularity score from 0 to 100."
+        },
+        "stickerCount": {
+          "type": "integer",
+          "description": "Number of stickers in this pack."
+        },
+        "sampleCaption": {
+          "type": "string",
+          "description": "Featured Vinglish or meme punchline preview."
+        },
+        "soundEffectKey": {
+          "type": "string",
+          "description": "Default meme soundboard audio clip identifier."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID of the admin who created this pack record."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the pack record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the pack record was last updated."
+        }
+      },
+      "required": [
+        "name",
+        "publisher",
+        "category",
+        "description",
+        "published",
+        "voiced",
+        "animated",
+        "trending",
+        "trendSource",
+        "trendHeatScore",
+        "stickerCount",
+        "sampleCaption",
+        "soundEffectKey",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudAdBanner": {
+      "title": "CloudAdBanner",
+      "description": "Top dashboard AutoCarouselBanner slide with text, verified HTTPS link, and AdSense/Monetag slot metadata.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Headline text shown in the carousel slide."
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Supporting promo or campaign text."
+        },
+        "ctaText": {
+          "type": "string",
+          "description": "Short button text for the clickable CTA."
+        },
+        "clickUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Verified HTTPS destination link or empty string."
+        },
+        "networkType": {
+          "type": "string",
+          "description": "One of TEXT_PROMO, ADSENSE, MONETAG."
+        },
+        "adUnitOrZoneId": {
+          "type": "string",
+          "description": "Optional AdSense Publisher/Slot ID or Monetag Zone ID."
+        },
+        "accentColorHex": {
+          "type": "string",
+          "description": "Six-digit hex accent color such as #25D366."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the banner is LIVE in the user carousel."
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Display ordering index."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated."
+        }
+      },
+      "required": [
+        "title",
+        "subtitle",
+        "ctaText",
+        "clickUrl",
+        "networkType",
+        "adUnitOrZoneId",
+        "accentColorHex",
+        "active",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudSupportTicket": {
+      "title": "CloudSupportTicket",
+      "description": "User support ticket submitted from FAQ & Support and answered from the Admin Panel.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the submitting user."
+        },
+        "userName": {
+          "type": "string",
+          "description": "Display name of the submitting user."
+        },
+        "category": {
+          "type": "string",
+          "description": "Support topic category."
+        },
+        "subject": {
+          "type": "string",
+          "description": "Short ticket subject line."
+        },
+        "message": {
+          "type": "string",
+          "description": "Detailed user question or sticker request."
+        },
+        "adminReply": {
+          "type": "string",
+          "description": "Reply text written by admin."
+        },
+        "status": {
+          "type": "string",
+          "description": "One of OPEN, REPLIED, RESOLVED."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when submitted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated."
+        }
+      },
+      "required": [
+        "userId",
+        "userName",
+        "category",
+        "subject",
+        "message",
+        "adminReply",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Server-managed allowlist record granting admin privileges to a UID.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "description": "Must be 'admin'."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": [
+        "role",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/sticker_packs/{packId}": {
+      "schema": {
+        "$ref": "#/entities/CloudStickerPack"
+      },
+      "description": "Global sticker pack catalog with admin live/hide visibility control."
+    },
+    "/ad_banners/{bannerId}": {
+      "schema": {
+        "$ref": "#/entities/CloudAdBanner"
+      },
+      "description": "Top AutoCarouselBanner promo, AdSense, and Monetag slides."
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": {
+        "$ref": "#/entities/CloudSupportTicket"
+      },
+      "description": "Per-user support tickets readable by the owner and manageable by verified admins."
+    },
+    "/admins/{adminUid}": {
+      "schema": {
+        "$ref": "#/entities/AdminRecord"
+      },
+      "description": "Read-only admin allowlist documents managed server-side."
+    }
+  }
+}

@@ -1,0 +1,36 @@
+<resources>
+    <string name="app_name">SigmaOG WA Stickers</string>
+    <string name="app_tagline">Desi Vinglish • Voiced • Animated • AI Studio</string>
+
+    <string name="nav_discover">Discover</string>
+    <string name="nav_studio">AI Studio</string>
+    <string name="nav_trends">Trends</string>
+    <string name="nav_library">My Packs</string>
+
+    <string name="add_to_whatsapp">Add to WhatsApp</string>
+    <string name="added_to_whatsapp">Added to WA</string>
+    <string name="download_offline">Save Offline</string>
+    <string name="offline_ready">Offline Ready</string>
+    <string name="share_sticker">Share Sticker</string>
+    <string name="play_voice">Play Voice</string>
+    <string name="stop_voice">Stop</string>
+
+    <string name="studio_tab_ai">AI Generator</string>
+    <string name="studio_tab_photo">Photo Studio</string>
+    <string name="pick_photo">Pick Photo</string>
+    <string name="generate_ai_sticker">Generate AI Sticker</string>
+    <string name="generate_vinglish_ideas">AI Vinglish Ideas</string>
+    <string name="save_to_pack">Save Sticker to Pack</string>
+
+    <string name="trends_scan_now">Scan Viral Trends</string>
+    <string name="trends_bg_sync_title">Auto Trend Radar</string>
+    <string name="trends_bg_sync_desc">Runs in background every 6h to discover viral Reels, Shorts &amp; Desi memes</string>
+
+    <string name="create_new_pack">New Pack</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_search">Search sticker packs</string>
+    <string name="cd_hero_banner">SigmaOG WA Stickers featured banner</string>
+    <string name="cd_sticker_preview">Sticker preview image</string>
+    <string name="cd_record_voice">Record voice drop</string>
+    <string name="cd_play_voice">Play sticker voice audio</string>
+</resources>

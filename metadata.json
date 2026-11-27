@@ -1,0 +1,6 @@
+{
+  "name": "SigmaOG WA Stickers",
+  "description": "WhatsApp sticker pack maker with animated & voiced Indian/Pakistani Vinglish meme packs, AI sticker generator, photo-to-sticker studio, offline downloads, and automated trend discovery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

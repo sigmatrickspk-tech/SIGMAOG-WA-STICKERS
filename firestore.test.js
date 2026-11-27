@@ -1,0 +1,204 @@
+const { test, before, after, beforeEach } = require('node:test');
+const fs = require('node:fs');
+const {
+  initializeTestEnvironment,
+  assertSucceeds,
+  assertFails,
+} = require('@firebase/rules-unit-testing');
+
+const PROJECT_ID = 'demo-no-project';
+const DATABASE_ID = 'ai-studio-android-sigmaogw-29c2df9d-c951-491a-a640-a5419ff652e7';
+const ADMIN_EMAIL = 'flyerup11hannan1@gmail.com';
+
+let testEnv;
+
+function nowDate() {
+  return new Date(Date.now() - 1000);
+}
+
+function validPackPayload(uid, overrides = {}) {
+  const ts = nowDate();
+  return {
+    name: 'Real Desi Memes Vol 1',
+    publisher: 'SigmaOG Official',
+    category: 'Real Memes',
+    description: 'Photorealistic viral memes with real SFX audio.',
+    published: true,
+    voiced: true,
+    animated: true,
+    trending: true,
+    trendSource: 'Real Internet Memes',
+    trendHeatScore: 98,
+    stickerCount: 6,
+    sampleCaption: 'KYA BOLTI PUBLIC!',
+    soundEffectKey: 'AIRHORN_HYPE',
+    createdBy: uid,
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+function validBannerPayload(overrides = {}) {
+  const ts = nowDate();
+  return {
+    title: 'SigmaOG Official Website',
+    subtitle: 'Get direct APK downloads, new packs & updates.',
+    ctaText: 'Visit Site',
+    clickUrl: 'https://sigmaxgemini.xo.je',
+    networkType: 'TEXT_PROMO',
+    adUnitOrZoneId: '',
+    accentColorHex: '#25D366',
+    active: true,
+    sortOrder: 0,
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+function validTicketPayload(uid, overrides = {}) {
+  const ts = nowDate();
+  return {
+    userId: uid,
+    userName: 'Ali',
+    category: 'Sticker Request',
+    subject: 'Add more cricket memes',
+    message: 'Please add live match celebration stickers with stadium crowd audio.',
+    adminReply: '',
+    status: 'OPEN',
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+before(async () => {
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      host: '127.0.0.1',
+      port: 8085,
+      rules: fs.readFileSync('firestore.rules', 'utf8'),
+    },
+  });
+});
+
+beforeEach(async () => {
+  await testEnv.clearFirestore();
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+test('1. Unauthenticated users cannot read or write any collection', async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore(DATABASE_ID);
+  await assertFails(unauthDb.collection('sticker_packs').doc('pack_public').get());
+  await assertFails(unauthDb.collection('sticker_packs').where('published', '==', true).get());
+  await assertFails(unauthDb.collection('sticker_packs').doc('pack_hack').set(validPackPayload('anon')));
+  await assertFails(unauthDb.collection('ad_banners').doc('bnr_1').get());
+  await assertFails(unauthDb.collection('support_tickets').doc('tkt_1').get());
+});
+
+test('2. Verified bootstrap admin can create, list all, toggle live/hide, and delete sticker packs', async () => {
+  const adminDb = testEnv.authenticatedContext('admin_uid', {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore(DATABASE_ID);
+
+  const packRef = adminDb.collection('sticker_packs').doc('pack_real_memes_1');
+  await assertSucceeds(packRef.set(validPackPayload('admin_uid', { published: false })));
+  await assertSucceeds(packRef.get());
+  await assertSucceeds(adminDb.collection('sticker_packs').get());
+
+  await assertSucceeds(packRef.update({ published: true, updatedAt: nowDate() }));
+  await assertSucceeds(packRef.update({ published: false, updatedAt: nowDate() }));
+  await assertSucceeds(packRef.delete());
+});
+
+test('3. Unverified spoofed admin email is strictly rejected', async () => {
+  const spoofDb = testEnv.authenticatedContext('attacker_uid', {
+    email: ADMIN_EMAIL,
+    email_verified: false,
+  }).firestore(DATABASE_ID);
+
+  await assertFails(spoofDb.collection('sticker_packs').doc('pack_spoof').set(validPackPayload('attacker_uid')));
+  await assertFails(spoofDb.collection('ad_banners').doc('bnr_spoof').set(validBannerPayload()));
+});
+
+test('4. Regular signed-in user can read published packs & active banners, but NEVER hidden items or writes', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore(DATABASE_ID);
+    await db.collection('sticker_packs').doc('pack_live').set(validPackPayload('admin_uid', { published: true }));
+    await db.collection('sticker_packs').doc('pack_hidden').set(validPackPayload('admin_uid', { published: false }));
+    await db.collection('ad_banners').doc('bnr_live').set(validBannerPayload({ active: true }));
+    await db.collection('ad_banners').doc('bnr_hidden').set(validBannerPayload({ active: false }));
+  });
+
+  const userDb = testEnv.authenticatedContext('user_1', {
+    email: 'user1@example.com',
+    email_verified: true,
+  }).firestore(DATABASE_ID);
+
+  await assertSucceeds(userDb.collection('sticker_packs').doc('pack_live').get());
+  await assertSucceeds(userDb.collection('sticker_packs').where('published', '==', true).get());
+  await assertSucceeds(userDb.collection('ad_banners').doc('bnr_live').get());
+  await assertSucceeds(userDb.collection('ad_banners').where('active', '==', true).get());
+
+  await assertFails(userDb.collection('sticker_packs').doc('pack_hidden').get());
+  await assertFails(userDb.collection('sticker_packs').get());
+  await assertFails(userDb.collection('ad_banners').doc('bnr_hidden').get());
+  await assertFails(userDb.collection('ad_banners').get());
+  await assertFails(userDb.collection('sticker_packs').doc('pack_user').set(validPackPayload('user_1')));
+  await assertFails(userDb.collection('sticker_packs').doc('pack_live').update({ published: false, updatedAt: nowDate() }));
+});
+
+test('5. Schema hardening blocks ghost fields, immutable createdAt mutation, future timestamps, and unsafe URLs', async () => {
+  const adminDb = testEnv.authenticatedContext('admin_uid', {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore(DATABASE_ID);
+
+  await assertFails(adminDb.collection('sticker_packs').doc('pack_ghost').set(validPackPayload('admin_uid', { role: 'superadmin' })));
+  const futureDate = new Date(Date.now() + 3_600_000);
+  await assertFails(adminDb.collection('sticker_packs').doc('pack_future').set(validPackPayload('admin_uid', { createdAt: futureDate })));
+  await assertFails(adminDb.collection('ad_banners').doc('bnr_js').set(validBannerPayload({ clickUrl: 'javascript:alert(1)' })));
+  await assertFails(adminDb.collection('ad_banners').doc('bnr_http').set(validBannerPayload({ clickUrl: 'http://sigmaxgemini.xo.je' })));
+  await assertSucceeds(adminDb.collection('ad_banners').doc('bnr_ok').set(validBannerPayload()));
+
+  const packRef = adminDb.collection('sticker_packs').doc('pack_imm');
+  await assertSucceeds(packRef.set(validPackPayload('admin_uid')));
+  await assertFails(packRef.update({ createdAt: new Date(1000), updatedAt: nowDate() }));
+});
+
+test('6. Support tickets enforce strict cross-user isolation and admin-only replies', async () => {
+  const user1Db = testEnv.authenticatedContext('user_1', { email: 'u1@example.com', email_verified: true }).firestore(DATABASE_ID);
+  const user2Db = testEnv.authenticatedContext('user_2', { email: 'u2@example.com', email_verified: true }).firestore(DATABASE_ID);
+  const adminDb = testEnv.authenticatedContext('admin_uid', { email: ADMIN_EMAIL, email_verified: true }).firestore(DATABASE_ID);
+
+  const tktRef1 = user1Db.collection('support_tickets').doc('tkt_user1_1');
+  await assertSucceeds(tktRef1.set(validTicketPayload('user_1')));
+  await assertSucceeds(user1Db.collection('support_tickets').where('userId', '==', 'user_1').get());
+
+  await assertFails(user2Db.collection('support_tickets').doc('tkt_user1_1').get());
+  await assertFails(user2Db.collection('support_tickets').doc('tkt_fake').set(validTicketPayload('user_1')));
+  await assertFails(user1Db.collection('support_tickets').doc('tkt_resolved').set(validTicketPayload('user_1', { status: 'RESOLVED' })));
+  await assertFails(tktRef1.update({ adminReply: 'self reply', status: 'REPLIED', updatedAt: nowDate() }));
+
+  await assertSucceeds(adminDb.collection('support_tickets').get());
+  await assertSucceeds(adminDb.collection('support_tickets').doc('tkt_user1_1').update({
+    adminReply: 'Added cricket meme pack with stadium crowd audio!',
+    status: 'REPLIED',
+    updatedAt: nowDate(),
+  }));
+});
+
+test('7. Admin allowlist collection is read-only for self and strictly denies writes', async () => {
+  const userDb = testEnv.authenticatedContext('user_1', { email: 'u1@example.com', email_verified: true }).firestore(DATABASE_ID);
+  await assertSucceeds(userDb.collection('admins').doc('user_1').get());
+  await assertFails(userDb.collection('admins').doc('user_1').set({ role: 'admin', createdAt: nowDate() }));
+  await assertFails(userDb.collection('admins').doc('other_uid').get());
+});
