@@ -322,12 +322,6 @@ fun AuthScreen(
                         Text("Sign in with Google", style = MaterialTheme.typography.labelLarge)
                     }
                 }
-
-                Text(
-                    text = "Official portal: sigmaxgemini.xo.je",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CyberGold
-                )
             }
         }
     }

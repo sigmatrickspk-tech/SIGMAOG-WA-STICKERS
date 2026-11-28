@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Campaign
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -75,7 +74,7 @@ fun AdBannerEntity.toCarouselBannerItem(): CarouselBannerItem {
 /**
  * Reusable AutoCarouselBanner composable for the top of the user dashboard.
  * Automatically cycles slides with smooth transitions, pauses while the user drags,
- * displays verified clickable HTTPS links (e.g. https://sigmaxgemini.xo.je), and carries
+ * displays verified clickable HTTPS links, and carries
  * slot metadata ready for AdSense / Monetag ad network integration.
  */
 @Composable
@@ -113,7 +112,6 @@ fun AutoCarouselBanner(
                 runCatching { Color(android.graphics.Color.parseColor(item.accentColorHex)) }
                     .getOrDefault(Color(0xFF25D366))
             }
-            val isWebsiteLink = item.clickUrl.contains("sigmaxgemini.xo.je", ignoreCase = true)
 
             Surface(
                 modifier = Modifier
@@ -151,7 +149,7 @@ fun AutoCarouselBanner(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (isWebsiteLink) Icons.Default.Language else Icons.Default.Campaign,
+                            imageVector = Icons.Default.Campaign,
                             contentDescription = "Banner highlight",
                             tint = accent,
                             modifier = Modifier.size(22.dp)
@@ -171,7 +169,7 @@ fun AutoCarouselBanner(
                                 color = accent.copy(alpha = 0.20f)
                             ) {
                                 Text(
-                                    text = if (isWebsiteLink) "OFFICIAL SITE" else item.badgeLabel,
+                                    text = item.badgeLabel,
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = accent,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

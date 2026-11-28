@@ -1,0 +1,81 @@
+name: Build & Publish SigmaOG APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build Installable Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Restore debug signing keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          else
+            keytool -genkey -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build Android APK
+        run: gradle :app:assembleDebug --no-daemon
+
+      - name: Prepare release APK file
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/SigmaOG-WA-Stickers.apk
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SigmaOG-WA-Stickers-APK
+          path: dist/SigmaOG-WA-Stickers.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release with Direct APK Download Link
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: SigmaOG WA Stickers (Latest APK)
+          body: |
+            ### Direct APK Download (Android)
+            Click below in Chrome or any mobile browser to download and install **SigmaOG WA Stickers**:
+
+            **Direct APK Link:**
+            `https://github.com/${{ github.repository }}/releases/latest/download/SigmaOG-WA-Stickers.apk`
+          files: dist/SigmaOG-WA-Stickers.apk
+          make_latest: true
+
+      - name: Print Direct Download Link in Summary
+        run: |
+          echo "## SigmaOG WA Stickers APK Ready" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Direct Chrome Download Link:**" >> "$GITHUB_STEP_SUMMARY"
+          echo "https://github.com/${{ github.repository }}/releases/latest/download/SigmaOG-WA-Stickers.apk" >> "$GITHUB_STEP_SUMMARY"

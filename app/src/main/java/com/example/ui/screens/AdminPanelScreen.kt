@@ -746,8 +746,8 @@ private fun AdminBannerCreatorCard(
 ) {
     var title by remember { mutableStateOf("") }
     var subtitle by remember { mutableStateOf("") }
-    var ctaText by remember { mutableStateOf("Visit Site") }
-    var clickUrl by remember { mutableStateOf("https://sigmaxgemini.xo.je") }
+    var ctaText by remember { mutableStateOf("Open") }
+    var clickUrl by remember { mutableStateOf("") }
     var networkType by remember { mutableStateOf(BannerNetworkType.TEXT_PROMO) }
     var adUnitId by remember { mutableStateOf("") }
     var accentHex by remember { mutableStateOf("#25D366") }
@@ -872,7 +872,7 @@ private fun AdminBannerCreatorCard(
                         title = ""
                         subtitle = ""
                         adUnitId = ""
-                        clickUrl = "https://sigmaxgemini.xo.je"
+                        clickUrl = ""
                     }
                 },
                 modifier = Modifier
@@ -996,7 +996,7 @@ private fun AdminSecurityTab(
                     color = Color.White
                 )
                 Text(
-                    text = "• Account: ${adminEmail.ifBlank { "Signed in via Google" }} (${if (isAdminVerified) "Verified Cloud Admin" else "Standard User"})\n• Firebase App Check + zero-trust Firestore Rules protect all collections\n• Zero hardcoded API keys in APK source code\n• Strict HTTPS-only link validation for AutoCarouselBanner (https://sigmaxgemini.xo.je)\n• Local Admin Passcode salted & hashed with PBKDF2-HMAC-SHA256",
+                    text = "• Account: ${adminEmail.ifBlank { "Signed in via Google" }} (${if (isAdminVerified) "Verified Cloud Admin" else "Standard User"})\n• Firebase App Check + zero-trust Firestore Rules protect all collections\n• Zero hardcoded API keys in APK source code\n• Strict HTTPS-only link validation for AutoCarouselBanner\n• Local Admin Passcode salted & hashed with PBKDF2-HMAC-SHA256",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -101,6 +101,9 @@ interface AdBannerDao {
 
     @Query("DELETE FROM ad_banners WHERE id = :bannerId")
     suspend fun deleteBannerById(bannerId: String)
+
+    @Query("UPDATE ad_banners SET clickUrl = '' WHERE clickUrl LIKE :pattern")
+    suspend fun clearBannerLinksMatching(pattern: String)
 }
 
 @Dao

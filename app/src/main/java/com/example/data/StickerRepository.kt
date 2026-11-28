@@ -54,51 +54,40 @@ class StickerRepository(private val context: Context) {
             }
         }
 
-        // Remove legacy "Fresh Vinglish" promo slide if present from earlier installs
+        // Remove legacy promo and deprecated website banners if present from earlier installs
         bannerDao.deleteBannerById("banner_promo_1")
+        bannerDao.deleteBannerById("banner_official_website")
+        bannerDao.clearBannerLinksMatching("%sigmaxgemini%")
 
         if (bannerDao.getBannerCount() == 0) {
             val now = System.currentTimeMillis()
             bannerDao.insertBanners(
                 listOf(
                     AdBannerEntity(
-                        id = "banner_official_website",
-                        title = "SigmaOG Official Website",
-                        subtitle = "Direct APK downloads, latest viral sticker drops & updates at sigmaxgemini.xo.je",
-                        ctaText = "Visit Site",
-                        clickUrl = "https://sigmaxgemini.xo.je",
-                        networkType = BannerNetworkType.TEXT_PROMO.name,
-                        adUnitOrZoneId = "",
-                        accentColorHex = "#25D366",
-                        isActive = true,
-                        sortOrder = 0,
-                        createdAt = now
-                    ),
-                    AdBannerEntity(
                         id = "banner_adsense_2",
                         title = "Sponsor Spotlight • AdSense Ready",
                         subtitle = "Configure your Publisher & Ad Slot ID or direct HTTPS campaign link from Admin -> Banners.",
-                        ctaText = "Open Site",
-                        clickUrl = "https://sigmaxgemini.xo.je",
+                        ctaText = "Open",
+                        clickUrl = "",
                         networkType = BannerNetworkType.ADSENSE.name,
                         adUnitOrZoneId = "ca-pub-slot-ready",
                         accentColorHex = "#FFB300",
                         isActive = true,
-                        sortOrder = 1,
-                        createdAt = now - 100
+                        sortOrder = 0,
+                        createdAt = now
                     ),
                     AdBannerEntity(
                         id = "banner_monetag_3",
                         title = "Monetag Direct Campaign Banner",
                         subtitle = "Auto-sliding monetized slot — add your verified HTTPS direct link & Zone ID anytime.",
                         ctaText = "Visit Now",
-                        clickUrl = "https://sigmaxgemini.xo.je",
+                        clickUrl = "",
                         networkType = BannerNetworkType.MONETAG.name,
                         adUnitOrZoneId = "zone-monetag-ready",
                         accentColorHex = "#FF3B8D",
                         isActive = true,
-                        sortOrder = 2,
-                        createdAt = now - 200
+                        sortOrder = 1,
+                        createdAt = now - 100
                     )
                 )
             )

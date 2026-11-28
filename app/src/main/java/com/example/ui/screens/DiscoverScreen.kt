@@ -120,7 +120,7 @@ fun DiscoverScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Top Reusable AutoCarouselBanner (Official https://sigmaxgemini.xo.je + AdSense/Monetag Ready)
+            // Top Reusable AutoCarouselBanner (Text Promos + AdSense/Monetag Ready)
             if (carouselItems.isNotEmpty()) {
                 item(key = "top_auto_carousel_banner") {
                     AutoCarouselBanner(
