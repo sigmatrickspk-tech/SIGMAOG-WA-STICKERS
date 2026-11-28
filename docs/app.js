@@ -6,6 +6,10 @@
   const STORAGE_SEEN_UPDATE_VERSION_KEY = "sigmaog_seen_floating_update_version";
   const STORAGE_CLAIMED_WEB_PACK_KEY = "sigmaog_web_claimed_pack_v1";
   const COOKIE_CLAIMED_WEB_PACK_NAME = "sigmaog_claimed_pack";
+  const STORAGE_ADDED_WEB_PACKS_KEY = "sigmaog_web_added_packs_v1";
+  const STORAGE_PROMO_UNLOCK_KEY = "sigmaog_web_promo_unlocked_v1";
+  const COOKIE_PROMO_UNLOCK_NAME = "sigmaog_promo_pro";
+  const PROMO_UNLOCK_CODE = "SIGMAOGPRO";
   const SITE_APP_VERSION = "OG1.1.3";
   const PACK_PUBLISHER_BRAND = "made by SIGMA OG 1 \u2022 SigmaOG WA Stickers";
   const ANDROID_APP_PACKAGE = "com.aistudio.sigmaogstickers.k7m2x9";
@@ -327,6 +331,9 @@
   let currentModalSticker = null;
   let currentModalPack = null;
   let claimedWebPackId = "";
+  let addedWebPackIds = new Set();
+  let isPromoUnlocked = false;
+  let pendingGatePack = null;
   let isExportingWebPack = false;
   let editorScale = 1.0;
   let editorText = "";
@@ -1681,8 +1688,120 @@
     }
   }
 
+  function loadPromoUnlockedState() {
+    let unlocked = false;
+    try {
+      unlocked = localStorage.getItem(STORAGE_PROMO_UNLOCK_KEY) === "1";
+    } catch {
+      unlocked = false;
+    }
+    if (!unlocked) {
+      unlocked = readCookieValue(COOKIE_PROMO_UNLOCK_NAME).trim() === "1";
+    }
+    isPromoUnlocked = unlocked;
+    if (unlocked) {
+      try {
+        localStorage.setItem(STORAGE_PROMO_UNLOCK_KEY, "1");
+      } catch {
+        // Ignore
+      }
+    }
+    addedWebPackIds = loadStringSet(STORAGE_ADDED_WEB_PACKS_KEY);
+    if (claimedWebPackId) {
+      addedWebPackIds.add(claimedWebPackId);
+    }
+    return isPromoUnlocked;
+  }
+
+  function savePromoUnlockedState() {
+    isPromoUnlocked = true;
+    try {
+      localStorage.setItem(STORAGE_PROMO_UNLOCK_KEY, "1");
+    } catch {
+      // Ignore storage errors
+    }
+    try {
+      const maxAge = 60 * 60 * 24 * 365;
+      document.cookie =
+        COOKIE_PROMO_UNLOCK_NAME + "=1; max-age=" + maxAge + "; path=/; SameSite=Lax";
+    } catch {
+      // Ignore cookie errors
+    }
+  }
+
+  function markWebPackAdded(packId) {
+    if (!packId) return;
+    if (!claimedWebPackId) {
+      saveClaimedWebPackId(packId);
+    }
+    addedWebPackIds.add(packId);
+    try {
+      localStorage.setItem(STORAGE_ADDED_WEB_PACKS_KEY, JSON.stringify(Array.from(addedWebPackIds)));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function isPackAddedOnWeb(packId) {
+    return isPromoUnlocked ? addedWebPackIds.has(packId) : claimedWebPackId === packId;
+  }
+
   function isPackLockedByWebLimit(packId) {
+    if (isPromoUnlocked) return false;
     return Boolean(claimedWebPackId && claimedWebPackId !== packId);
+  }
+
+  function showPromoFeedback(el, message, isError) {
+    if (!el) return;
+    if (!message) {
+      el.textContent = "";
+      el.classList.add("hidden");
+      el.classList.remove("promo-feedback-error", "promo-feedback-success");
+      return;
+    }
+    el.textContent = message;
+    el.classList.remove("hidden", "promo-feedback-error", "promo-feedback-success");
+    el.classList.add(isError ? "promo-feedback-error" : "promo-feedback-success");
+  }
+
+  function applyPromoCode(rawCode, feedbackEl, fromGateModal) {
+    const normalized = String(rawCode || "").trim().toUpperCase();
+    if (!normalized) {
+      showPromoFeedback(feedbackEl, "Please enter a promo code.", true);
+      return false;
+    }
+
+    if (normalized !== PROMO_UNLOCK_CODE) {
+      showPromoFeedback(feedbackEl, "Invalid promo code. Please check the code and try again.", true);
+      showToast("Invalid promo code. Please try again.");
+      return false;
+    }
+
+    savePromoUnlockedState();
+    showPromoFeedback(document.getElementById("promoStatusMsg"), "", false);
+    showPromoFeedback(document.getElementById("gatePromoError"), "", false);
+
+    const barInput = document.getElementById("promoCodeInput");
+    const gateInput = document.getElementById("gatePromoInput");
+    if (barInput) barInput.value = "";
+    if (gateInput) gateInput.value = "";
+
+    playMemeSfx("airhorn");
+    renderWebPacksGrid();
+
+    if (fromGateModal) {
+      const resumePack = pendingGatePack;
+      pendingGatePack = null;
+      closeApkGateModal();
+      if (resumePack) {
+        setTimeout(() => openPackPreviewModal(resumePack), 240);
+      }
+    } else if (currentModalPack) {
+      openPackPreviewModal(currentModalPack);
+    }
+
+    showToast("SIGMAOGPRO unlocked! Unlimited Add to WhatsApp packs are now active on this website!");
+    return true;
   }
 
   function getPackById(packId) {
@@ -1694,22 +1813,47 @@
     const pill = document.getElementById("webPackQuotaPill");
     const text = document.getElementById("webPackQuotaText");
     const apkBtn = document.getElementById("webPackQuotaApkBtn");
+    const promoForm = document.getElementById("promoUnlockForm");
+    const promoBadge = document.getElementById("promoUnlockedBadge");
+    const promoStatus = document.getElementById("promoStatusMsg");
     if (!bar || !pill || !text) return;
 
-    if (!claimedWebPackId) {
+    if (isPromoUnlocked) {
       bar.classList.remove("quota-exhausted");
+      bar.classList.add("quota-pro-unlocked");
+      pill.className = "quota-pill quota-pro";
+      pill.textContent = "PRO UNLOCKED \u2022 UNLIMITED WEB PACKS";
+      text.textContent =
+        "Promo code SIGMAOGPRO active \u2014 add unlimited sticker packs directly to WhatsApp from the website!";
+      if (apkBtn) apkBtn.classList.add("hidden");
+      if (promoForm) promoForm.classList.add("hidden");
+      if (promoBadge) promoBadge.classList.remove("hidden");
+      showPromoFeedback(promoStatus, "", false);
+    } else if (!claimedWebPackId) {
+      bar.classList.remove("quota-exhausted", "quota-pro-unlocked");
       pill.className = "quota-pill quota-open";
       pill.textContent = "1 / 1 FREE WEB PACK AVAILABLE";
-      text.textContent = "Choose any 1 of the 6 packs below to add to WhatsApp directly from the website.";
+      text.textContent =
+        "Choose any 1 of the " +
+        WEB_STICKER_PACKS.length +
+        " packs below to add to WhatsApp, or enter a promo code for unlimited packs.";
       if (apkBtn) apkBtn.classList.add("hidden");
+      if (promoForm) promoForm.classList.remove("hidden");
+      if (promoBadge) promoBadge.classList.add("hidden");
     } else {
       const claimedPack = getPackById(claimedWebPackId);
       const packName = claimedPack ? claimedPack.name : "1 Pack";
+      bar.classList.remove("quota-pro-unlocked");
       bar.classList.add("quota-exhausted");
       pill.className = "quota-pill quota-locked";
       pill.textContent = "1 / 1 FREE WEB PACK USED";
-      text.textContent = "Added '" + packName + "'! Download the Android APK to unlock the other 5+ packs & daily drops.";
+      text.textContent =
+        "Added '" +
+        packName +
+        "'! Enter a promo code for unlimited website packs, or download the Android APK.";
       if (apkBtn) apkBtn.classList.remove("hidden");
+      if (promoForm) promoForm.classList.remove("hidden");
+      if (promoBadge) promoBadge.classList.add("hidden");
     }
   }
 
@@ -1720,11 +1864,11 @@
     updateWebPackQuotaUI();
 
     WEB_STICKER_PACKS.forEach((pack) => {
-      const isClaimed = claimedWebPackId === pack.id;
+      const isAdded = isPackAddedOnWeb(pack.id);
       const isLocked = isPackLockedByWebLimit(pack.id);
 
       const card = document.createElement("article");
-      card.className = "pack-card" + (isClaimed ? " pack-claimed" : "") + (isLocked ? " pack-locked" : "");
+      card.className = "pack-card" + (isAdded ? " pack-claimed" : "") + (isLocked ? " pack-locked" : "");
 
       // Header Row
       const topRow = document.createElement("div");
@@ -1741,12 +1885,15 @@
       titleCol.append(titleEl, pubEl);
 
       const statusPill = document.createElement("span");
-      if (isClaimed) {
+      if (isAdded) {
         statusPill.className = "pack-status-pill pill-added";
         statusPill.textContent = "ADDED \u2713";
       } else if (isLocked) {
         statusPill.className = "pack-status-pill pill-apk-lock";
-        statusPill.textContent = "APK REQUIRED";
+        statusPill.textContent = "PROMO / APK";
+      } else if (isPromoUnlocked) {
+        statusPill.className = "pack-status-pill pill-pro-unlocked";
+        statusPill.textContent = "PRO UNLOCKED";
       } else {
         statusPill.className = "pack-status-pill pill-free";
         statusPill.textContent = pack.badgeText || "FREE WEB PACK";
@@ -1819,9 +1966,9 @@
       actionBtn.type = "button";
       if (isLocked) {
         actionBtn.className = "btn btn-locked-apk btn-sm pack-primary-btn";
-        actionBtn.textContent = "Unlock with APK";
+        actionBtn.textContent = "Unlock (Promo / APK)";
         actionBtn.addEventListener("click", () => openApkGateModal(pack));
-      } else if (isClaimed) {
+      } else if (isAdded) {
         actionBtn.className = "btn btn-whatsapp btn-sm pack-primary-btn";
         actionBtn.textContent = "Add Again to WhatsApp";
         actionBtn.addEventListener("click", () => {
@@ -1859,7 +2006,7 @@
 
   function openPackPreviewModal(pack) {
     currentModalPack = pack;
-    const isClaimed = claimedWebPackId === pack.id;
+    const isAdded = isPackAddedOnWeb(pack.id);
     const isLocked = isPackLockedByWebLimit(pack.id);
 
     const badgeEl = document.getElementById("packModalBadge");
@@ -1874,11 +2021,17 @@
     const footnote = document.getElementById("packModalFootnote");
 
     if (badgeEl) {
-      badgeEl.textContent = isClaimed
-        ? "YOUR FREE WEB PACK \u2713"
-        : isLocked
-          ? "LOCKED \u2022 APK REQUIRED"
-          : "FREE WEB PACK (1 / 1 AVAILABLE)";
+      if (isPromoUnlocked) {
+        badgeEl.textContent = isAdded
+          ? "PRO UNLOCKED \u2022 ADDED \u2713"
+          : "PRO UNLOCKED \u2022 UNLIMITED WEB ACCESS";
+      } else {
+        badgeEl.textContent = isAdded
+          ? "YOUR FREE WEB PACK \u2713"
+          : isLocked
+            ? "LOCKED \u2022 PROMO CODE OR APK REQUIRED"
+            : "FREE WEB PACK (1 / 1 AVAILABLE)";
+      }
     }
     if (titleEl) titleEl.textContent = pack.name;
     if (pubEl) pubEl.textContent = pack.publisher;
@@ -1889,8 +2042,13 @@
       addBtn.disabled = false;
       if (isLocked) {
         addBtn.className = "btn btn-locked-apk btn-lg btn-full";
-        addBtnLabel.textContent = "Download APK to Unlock This Pack";
-      } else if (isClaimed) {
+        addBtnLabel.textContent = "Unlock with Promo Code or APK";
+      } else if (isPromoUnlocked) {
+        addBtn.className = "btn btn-whatsapp btn-lg btn-full";
+        addBtnLabel.textContent = isAdded
+          ? "Add Pack Again to WhatsApp (Unlimited)"
+          : "Add Pack to WhatsApp (Unlimited Pro)";
+      } else if (isAdded) {
         addBtn.className = "btn btn-whatsapp btn-lg btn-full";
         addBtnLabel.textContent = "Re-Export Pack to WhatsApp";
       } else {
@@ -1901,13 +2059,20 @@
 
     if (dlFileBtn) {
       dlFileBtn.disabled = false;
-      dlFileBtn.textContent = isLocked ? "Download APK" : "Open in SigmaOG App";
+      dlFileBtn.textContent = isLocked ? "Unlock with Promo / APK" : "Open in SigmaOG App";
     }
 
     if (footnote) {
-      footnote.textContent = isLocked
-        ? "You already used your 1 free web pack. Download the Android APK to unlock all packs and daily auto-drops."
-        : "Downloads a real WhatsApp .wastickers pack (zero image-sharing sheet) or opens SigmaOG App for instant 1-tap WhatsApp pack import.";
+      if (isPromoUnlocked) {
+        footnote.textContent =
+          "SIGMAOGPRO unlocked: unlimited direct WhatsApp .wastickers pack exports enabled right from the website!";
+      } else if (isLocked) {
+        footnote.textContent =
+          "You already used your 1 free web pack. Enter a promo code or download the Android APK to unlock unlimited packs.";
+      } else {
+        footnote.textContent =
+          "Downloads a real WhatsApp .wastickers pack (zero image-sharing sheet) or opens SigmaOG App for instant 1-tap WhatsApp pack import.";
+      }
     }
 
     if (gridEl) {
@@ -1986,6 +2151,7 @@
 
   function openApkGateModal(requestedPack) {
     closePackPreviewModal();
+    pendingGatePack = requestedPack || null;
     const claimedPack = getPackById(claimedWebPackId);
     const claimedName = claimedPack ? claimedPack.name : "your free pack";
     const reqName = requestedPack ? requestedPack.name : "more sticker packs";
@@ -1995,16 +2161,20 @@
       msgEl.textContent =
         "You already added '" +
         claimedName +
-        "' to WhatsApp from the website (1 free web pack limit). Download the SigmaOG WA Stickers " +
-        activePublishedVersion +
-        " Android APK to unlock '" +
+        "' to WhatsApp from the website (1 free web pack limit). Enter a promo code below to unlock '" +
         reqName +
-        "' and all unlimited packs!";
+        "' & unlimited packs right on the website, or download the SigmaOG " +
+        activePublishedVersion +
+        " Android APK!";
     }
     const dlLabel = document.getElementById("apkGateDownloadLabel");
     if (dlLabel) {
       dlLabel.textContent = "Download SigmaOG " + activePublishedVersion + " APK";
     }
+
+    const gateInput = document.getElementById("gatePromoInput");
+    if (gateInput) gateInput.value = "";
+    showPromoFeedback(document.getElementById("gatePromoError"), "", false);
 
     const modalEl = document.getElementById("apkGateModal");
     if (!modalEl) return;
@@ -2361,7 +2531,7 @@
 
     // Native 1-tap Android app bridge -> opens SigmaOG App and triggers real WhatsApp ENABLE_STICKER_PACK dialog
     if (mode === "app") {
-      saveClaimedWebPackId(pack.id);
+      markWebPackAdded(pack.id);
       renderWebPacksGrid();
       showToast("Opening '" + pack.name + "' in SigmaOG App to add directly to WhatsApp...");
       window.location.href = buildSigmaOgAppDeepLink(pack.id);
@@ -2411,8 +2581,8 @@
       // Always deliver a real .wastickers WhatsApp Sticker Pack bundle (plus native app deep-link option).
       triggerBlobFileDownload(wastickersBlob, wastickersFileName);
 
-      // Consume the 1 free web pack credit now that pack export succeeded
-      saveClaimedWebPackId(pack.id);
+      // Record added pack (and consume 1 free web pack credit if not unlocked via promo code)
+      markWebPackAdded(pack.id);
       playMemeSfx("vine_boom");
       renderWebPacksGrid();
       openPackPreviewModal(pack);
@@ -2427,13 +2597,17 @@
       if (dlFileBtn) dlFileBtn.disabled = false;
       if (currentModalPack) {
         const isLocked = isPackLockedByWebLimit(currentModalPack.id);
-        const isClaimed = claimedWebPackId === currentModalPack.id;
+        const isAdded = isPackAddedOnWeb(currentModalPack.id);
         if (addBtnLabel) {
           addBtnLabel.textContent = isLocked
-            ? "Download APK to Unlock This Pack"
-            : isClaimed
-              ? "Download Pack Again (.wastickers)"
-              : "Add Pack to WhatsApp (1 Free Web Pack)";
+            ? "Unlock with Promo Code or APK"
+            : isPromoUnlocked
+              ? isAdded
+                ? "Add Pack Again to WhatsApp (Unlimited)"
+                : "Add Pack to WhatsApp (Unlimited Pro)"
+              : isAdded
+                ? "Download Pack Again (.wastickers)"
+                : "Add Pack to WhatsApp (1 Free Web Pack)";
         }
       }
     }
@@ -2464,6 +2638,42 @@
       });
     }
 
+    const promoInput = document.getElementById("promoCodeInput");
+    const promoApplyBtn = document.getElementById("promoApplyBtn");
+    const promoStatusMsg = document.getElementById("promoStatusMsg");
+    if (promoApplyBtn && promoInput) {
+      promoApplyBtn.addEventListener("click", () => {
+        applyPromoCode(promoInput.value, promoStatusMsg, false);
+      });
+      promoInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          applyPromoCode(promoInput.value, promoStatusMsg, false);
+        }
+      });
+      promoInput.addEventListener("input", () => {
+        showPromoFeedback(promoStatusMsg, "", false);
+      });
+    }
+
+    const gatePromoInput = document.getElementById("gatePromoInput");
+    const gatePromoApplyBtn = document.getElementById("gatePromoApplyBtn");
+    const gatePromoError = document.getElementById("gatePromoError");
+    if (gatePromoApplyBtn && gatePromoInput) {
+      gatePromoApplyBtn.addEventListener("click", () => {
+        applyPromoCode(gatePromoInput.value, gatePromoError, true);
+      });
+      gatePromoInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          applyPromoCode(gatePromoInput.value, gatePromoError, true);
+        }
+      });
+      gatePromoInput.addEventListener("input", () => {
+        showPromoFeedback(gatePromoError, "", false);
+      });
+    }
+
     const gateCloseBtn = document.getElementById("apkGateCloseBtn");
     const gateLaterBtn = document.getElementById("apkGateLaterBtn");
     const gateModal = document.getElementById("apkGateModal");
@@ -2487,6 +2697,11 @@
   function handleIncomingPackQueryParam() {
     try {
       const params = new URLSearchParams(window.location.search);
+      const promoParam = (params.get("promo") || "").trim().toUpperCase();
+      if (promoParam === PROMO_UNLOCK_CODE && !isPromoUnlocked) {
+        applyPromoCode(promoParam, document.getElementById("promoStatusMsg"), false);
+      }
+
       const packParam = (params.get("pack") || "").trim();
       if (!packParam) return;
 
@@ -2520,6 +2735,7 @@
 
   // Boot
   loadClaimedWebPackId();
+  loadPromoUnlockedState();
   initStaticAssetFallbacks();
   setupApkDownloadLinks();
   setupCarousel();

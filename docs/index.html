@@ -150,7 +150,7 @@
         <div>
           <span class="section-kicker">8 CURATED PACKS &bull; MADE BY SIGMA OG 1</span>
           <h2>Add a Sticker Pack to WhatsApp</h2>
-          <p>Browse 8 full WhatsApp sticker packs (including Daily Greetings &amp; All Emotions Emojis). Add any <strong>1 real sticker pack</strong> from the website — download the Android APK to unlock unlimited packs &amp; live 12-sticker auto-packs.</p>
+          <p>Browse 8 full WhatsApp sticker packs (including Daily Greetings &amp; All Emotions Emojis). Add any <strong>1 real sticker pack</strong> free from the website — enter a promo code to unlock unlimited website packs, or download the Android APK.</p>
         </div>
       </div>
 
@@ -159,15 +159,33 @@
           <span id="webPackQuotaPill" class="quota-pill quota-open">1 / 1 FREE WEB PACK AVAILABLE</span>
           <span id="webPackQuotaText" class="pack-quota-text">Choose any 1 pack below to export directly to WhatsApp.</span>
         </div>
-        <a
-          id="webPackQuotaApkBtn"
-          href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk"
-          download="SigmaOG-WA-Stickers.apk"
-          class="btn btn-gold btn-sm js-apk-download hidden"
-          rel="noopener noreferrer"
-        >
-          Unlock All Packs (APK)
-        </a>
+        <div class="pack-quota-actions">
+          <div id="promoUnlockForm" class="promo-unlock-form">
+            <input
+              type="text"
+              id="promoCodeInput"
+              class="promo-input"
+              placeholder="Enter Promo Code"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              maxlength="32"
+              aria-label="Enter promo code to unlock unlimited WhatsApp sticker packs"
+            />
+            <button type="button" id="promoApplyBtn" class="btn btn-gold btn-sm">Unlock Unlimited</button>
+          </div>
+          <span id="promoUnlockedBadge" class="promo-unlocked-badge hidden">&#10003; PRO UNLOCKED &bull; SIGMAOGPRO</span>
+          <a
+            id="webPackQuotaApkBtn"
+            href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk"
+            download="SigmaOG-WA-Stickers.apk"
+            class="btn btn-outline btn-sm js-apk-download hidden"
+            rel="noopener noreferrer"
+          >
+            Get Android APK
+          </a>
+        </div>
+        <span id="promoStatusMsg" class="promo-feedback hidden" role="alert"></span>
       </div>
 
       <div id="webPacksGrid" class="packs-grid"></div>
@@ -513,14 +531,35 @@
       <div class="modal-header">
         <div>
           <span class="gate-lock-badge">&#128274; FREE WEB LIMIT REACHED (1 / 1 USED)</span>
-          <h3 id="apkGateTitle">Download APK to Unlock All Packs</h3>
+          <h3 id="apkGateTitle">Unlock Unlimited Sticker Packs</h3>
         </div>
         <button type="button" id="apkGateCloseBtn" class="icon-circle-btn" aria-label="Close download gate">&times;</button>
       </div>
 
       <p id="apkGateMessage" class="apk-gate-desc">
-        You already added 1 free sticker pack to WhatsApp from the website. Install the <strong>SigmaOG WA Stickers</strong> Android APK to unlock unlimited packs!
+        You already added 1 free sticker pack to WhatsApp from the website. Enter a promo code below for instant unlimited website access, or install the <strong>SigmaOG WA Stickers</strong> Android APK!
       </p>
+
+      <div id="gatePromoBox" class="gate-promo-box">
+        <label for="gatePromoInput" class="gate-promo-title">Have a Promo Code? Unlock Unlimited Web Access</label>
+        <div class="gate-promo-row">
+          <input
+            type="text"
+            id="gatePromoInput"
+            class="promo-input"
+            placeholder="Enter promo code..."
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            maxlength="32"
+            aria-label="Enter promo code"
+          />
+          <button type="button" id="gatePromoApplyBtn" class="btn btn-gold btn-sm">Apply Code</button>
+        </div>
+        <p id="gatePromoError" class="promo-feedback hidden" role="alert"></p>
+      </div>
+
+      <div class="gate-or-divider"><span>OR GET THE ANDROID APK</span></div>
 
       <div class="apk-gate-perks">
         <div class="gate-perk-item"><span>&#10003;</span> Add unlimited packs to WhatsApp in 1 click</div>
