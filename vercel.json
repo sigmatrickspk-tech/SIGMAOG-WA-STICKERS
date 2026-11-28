@@ -7,17 +7,22 @@
   "redirects": [
     {
       "source": "/downloads/SigmaOG-WA-Stickers.apk",
-      "destination": "https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest/download/SigmaOG-WA-Stickers.apk",
+      "destination": "https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk",
+      "permanent": false
+    },
+    {
+      "source": "/SigmaOG-WA-Stickers.apk",
+      "destination": "https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk",
       "permanent": false
     },
     {
       "source": "/download",
-      "destination": "https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest/download/SigmaOG-WA-Stickers.apk",
+      "destination": "https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk",
       "permanent": false
     },
     {
       "source": "/apk",
-      "destination": "https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest/download/SigmaOG-WA-Stickers.apk",
+      "destination": "https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk",
       "permanent": false
     }
   ]

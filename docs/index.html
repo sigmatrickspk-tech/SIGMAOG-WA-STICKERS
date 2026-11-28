@@ -39,7 +39,7 @@
         <a href="#faq">FAQ</a>
       </nav>
 
-      <a id="headerDownloadBtn" href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest/download/SigmaOG-WA-Stickers.apk" class="btn btn-primary btn-sm" rel="noopener noreferrer">
+      <a id="headerDownloadBtn" href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk" download="SigmaOG-WA-Stickers.apk" class="btn btn-primary btn-sm js-apk-download" rel="noopener noreferrer">
         <span>Download APK</span>
       </a>
     </div>
@@ -55,7 +55,7 @@
           <p class="carousel-subtitle" id="carouselSubtitle">Real meme packs, real WAV sound effects, AI Sticker Studio &amp; 1-click WhatsApp export.</p>
         </div>
         <div class="carousel-actions">
-          <a id="carouselCta" href="#download" class="btn btn-gold btn-sm">Get APK</a>
+          <a id="carouselCta" href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk" download="SigmaOG-WA-Stickers.apk" class="btn btn-gold btn-sm" rel="noopener noreferrer">Get APK</a>
           <div class="carousel-dots" id="carouselDots" role="tablist" aria-label="Banner slides"></div>
         </div>
       </div>
@@ -74,7 +74,7 @@
         </p>
 
         <div class="hero-cta-row">
-          <a id="heroDownloadBtn" href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest/download/SigmaOG-WA-Stickers.apk" class="btn btn-primary btn-lg" rel="noopener noreferrer">
+          <a id="heroDownloadBtn" href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk" download="SigmaOG-WA-Stickers.apk" class="btn btn-primary btn-lg js-apk-download" rel="noopener noreferrer">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
               <path d="M5 20h14v-2H5v2zm7-18v12.17l3.59-3.58L17 12l-5 5-5-5 1.41-1.41L11 14.17V2h1z"/>
             </svg>
@@ -264,12 +264,12 @@
           </div>
         </div>
         <div class="download-right">
-          <a id="mainApkDownloadBtn" href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest/download/SigmaOG-WA-Stickers.apk" class="btn btn-primary btn-lg" rel="noopener noreferrer">
+          <a id="mainApkDownloadBtn" href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk" download="SigmaOG-WA-Stickers.apk" class="btn btn-primary btn-lg js-apk-download" rel="noopener noreferrer">
             Download SigmaOG-WA-Stickers.apk
           </a>
-          <span class="download-note" id="apkLinkCaption">Direct GitHub Releases APK • Tap to download &amp; install on Android</span>
-          <a id="releasesMirrorLink" href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases" target="_blank" rel="noopener noreferrer" style="color:#00E5FF;font-size:0.85rem;text-decoration:underline;margin-top:4px;">
-            Open All GitHub Releases &amp; Build Status
+          <span class="download-note" id="apkLinkCaption">Verified signed Android APK (37.8 MB) • Instant 1-tap download</span>
+          <a id="releasesMirrorLink" href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest" target="_blank" rel="noopener noreferrer" style="color:#00E5FF;font-size:0.85rem;text-decoration:underline;margin-top:4px;">
+            Open GitHub Release Page
           </a>
         </div>
       </div>
@@ -314,7 +314,7 @@
       <div class="footer-links">
         <a href="#stickers">Stickers</a>
         <a href="#live-memes">Live Memes</a>
-        <a href="#download">Download APK</a>
+        <a id="footerDownloadLink" href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk" download="SigmaOG-WA-Stickers.apk" class="js-apk-download" rel="noopener noreferrer">Download APK</a>
       </div>
     </div>
   </footer>
@@ -367,15 +367,20 @@
           </div>
         </div>
 
+        <button type="button" id="modalShareWhatsAppBtn" class="btn btn-whatsapp btn-full" aria-label="Share sticker image to WhatsApp">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+            <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0 0 12.04 2zm5.82 14.01c-.24.68-1.42 1.31-1.95 1.39-.5.07-1.13.1-1.82-.12-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.79-4.18-4.94-4.38-.14-.2-1.18-1.57-1.18-2.99 0-1.42.75-2.12 1.01-2.41.27-.29.58-.36.78-.36.19 0 .39 0 .56.01.18.01.42-.07.66.5.24.58.82 2.01.89 2.16.07.14.12.31.02.51-.1.19-.14.31-.29.48-.14.17-.3.38-.43.51-.14.14-.29.3-.13.59.17.29.74 1.22 1.59 1.98 1.09.97 2.01 1.27 2.3 1.42.29.14.46.12.63-.07.17-.19.72-.84.91-1.13.19-.29.39-.24.65-.14.27.1 1.69.8 1.98.94.29.14.48.22.55.34.07.12.07.7-.17 1.38z"/>
+          </svg>
+          <span>Share to WhatsApp</span>
+        </button>
         <div class="modal-btn-row">
           <button type="button" id="modalPlaySfxBtn" class="btn btn-gold">Play Real SFX</button>
           <button type="button" id="modalSaveStickerBtn" class="btn btn-outline">Save Sticker</button>
         </div>
         <div class="modal-btn-row">
           <button type="button" id="modalEditStickerBtn" class="btn btn-cyan-outline">Edit Sticker</button>
-          <button type="button" id="modalShareStickerBtn" class="btn btn-outline">Share</button>
+          <a id="modalGetAppBtn" href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk" download="SigmaOG-WA-Stickers.apk" class="btn btn-outline js-apk-download" rel="noopener noreferrer">Download APK</a>
         </div>
-        <a id="modalGetAppBtn" href="#download" class="btn btn-primary btn-full">Add Full Pack to WhatsApp (Get App)</a>
       </div>
 
       <!-- Inline Basic Sticker Canvas Editor (Add Text & Resize Before Exporting) -->
@@ -410,8 +415,8 @@
         </div>
 
         <div class="modal-btn-row">
-          <button type="button" id="editorExportBtn" class="btn btn-primary">Export Edited</button>
-          <button type="button" id="editorShareBtn" class="btn btn-gold">Share Edited</button>
+          <button type="button" id="editorExportBtn" class="btn btn-outline">Export PNG</button>
+          <button type="button" id="editorShareBtn" class="btn btn-whatsapp">Share to WhatsApp</button>
         </div>
         <button type="button" id="editorBackBtn" class="btn btn-outline btn-full">Back to Preview</button>
       </div>

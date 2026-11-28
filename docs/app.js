@@ -127,13 +127,18 @@
     }
   ];
 
+  const REPO_SLUG = "sigmatrickspk-tech/SIGMAOG-WA-STICKERS";
+  const DIRECT_APK_URL = "https://github.com/" + REPO_SLUG + "/releases/download/latest/SigmaOG-WA-Stickers.apk";
+  const RELEASES_LATEST_URL = "https://github.com/" + REPO_SLUG + "/releases/latest";
+
   const PROMO_SLIDES = [
     {
       badge: "ANDROID APK READY",
       title: "Download SigmaOG WA Stickers — 1-Click WhatsApp Export",
       subtitle: "Photorealistic Desi memes, real audio SFX, live internet memes, and offline sticker packs.",
       ctaText: "Download APK",
-      href: "#download"
+      href: DIRECT_APK_URL,
+      isDirectApk: true
     },
     {
       badge: "NEW IN APP",
@@ -247,36 +252,32 @@
     }, 2600);
   }
 
-  // Wire all Download APK buttons directly to GitHub Releases CDN (with live asset check so users never hit 404)
+  // Wire all Download APK buttons directly to the verified GitHub Releases APK so download starts immediately
   function setupApkDownloadLinks() {
-    const REPO = "sigmatrickspk-tech/SIGMAOG-WA-STICKERS";
-    const DIRECT_APK_URL = "https://github.com/" + REPO + "/releases/latest/download/SigmaOG-WA-Stickers.apk";
-    const RELEASES_PAGE_URL = "https://github.com/" + REPO + "/releases";
-    const ACTIONS_PAGE_URL = "https://github.com/" + REPO + "/actions/workflows/build-apk-release.yml";
-    const mainBtn = document.getElementById("mainApkDownloadBtn");
-    const headerBtn = document.getElementById("headerDownloadBtn");
-    const heroBtn = document.getElementById("heroDownloadBtn");
     const caption = document.getElementById("apkLinkCaption");
     const mirrorLink = document.getElementById("releasesMirrorLink");
+    const buttons = Array.from(document.querySelectorAll(".js-apk-download"));
 
-    const buttons = [mainBtn, headerBtn, heroBtn].filter(Boolean);
-    const applyHref = (url, openInTab) => {
+    const applyDirectApkHref = (url) => {
       buttons.forEach((btn) => {
         btn.href = url;
-        btn.removeAttribute("download");
-        if (openInTab) {
-          btn.target = "_blank";
-        } else {
-          btn.removeAttribute("target");
-        }
+        btn.setAttribute("download", "SigmaOG-WA-Stickers.apk");
+        btn.removeAttribute("target");
         btn.rel = "noopener noreferrer";
       });
     };
 
-    applyHref(DIRECT_APK_URL, false);
-    if (mirrorLink) mirrorLink.href = RELEASES_PAGE_URL;
+    applyDirectApkHref(DIRECT_APK_URL);
+    if (mirrorLink) mirrorLink.href = RELEASES_LATEST_URL;
 
-    fetch("https://api.github.com/repos/" + REPO + "/releases/latest", {
+    buttons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        showToast("Starting SigmaOG-WA-Stickers.apk download...");
+      });
+    });
+
+    // Optional live metadata refresh (file size & asset URL). Never overwrite working APK link if API is rate-limited.
+    fetch("https://api.github.com/repos/" + REPO_SLUG + "/releases/latest", {
       headers: { Accept: "application/vnd.github+json" }
     })
       .then((res) => (res.ok ? res.json() : null))
@@ -286,24 +287,15 @@
           : null;
 
         if (apkAsset && isSafeHttpsUrl(apkAsset.browser_download_url)) {
-          applyHref(apkAsset.browser_download_url, false);
-          const mb = typeof apkAsset.size === "number" ? (apkAsset.size / (1024 * 1024)).toFixed(1) : "38";
+          applyDirectApkHref(apkAsset.browser_download_url);
+          const mb = typeof apkAsset.size === "number" ? (apkAsset.size / (1024 * 1024)).toFixed(1) : "37.8";
           if (caption) {
             caption.textContent = "Verified signed Android APK (" + mb + " MB) • Instant 1-tap download";
-          }
-        } else {
-          // If the GitHub Actions APK build hasn't finished publishing the first release yet,
-          // guide the user cleanly to the Actions / Releases page instead of a 404 page.
-          applyHref(ACTIONS_PAGE_URL, true);
-          if (caption) {
-            caption.textContent = "Latest APK is building on GitHub Actions — push latest commit or tap to check build status.";
           }
         }
       })
       .catch(() => {
-        if (caption) {
-          caption.textContent = "Direct GitHub Releases APK • Tap to download & install on Android";
-        }
+        // Keep DIRECT_APK_URL intact on offline/rate-limited networks
       });
   }
 
@@ -324,6 +316,11 @@
       subEl.textContent = slide.subtitle;
       ctaEl.textContent = slide.ctaText;
       ctaEl.href = slide.href;
+      if (slide.isDirectApk) {
+        ctaEl.setAttribute("download", "SigmaOG-WA-Stickers.apk");
+      } else {
+        ctaEl.removeAttribute("download");
+      }
 
       dotsEl.textContent = "";
       PROMO_SLIDES.forEach((_, i) => {
@@ -349,6 +346,8 @@
       if (slide && slide.href === "#stickers") {
         e.preventDefault();
         openStickerModal(STICKERS[0], true);
+      } else if (slide && slide.isDirectApk) {
+        showToast("Starting SigmaOG-WA-Stickers.apk download...");
       }
     });
 
@@ -774,27 +773,150 @@
     }
   }
 
-  async function shareStickerWeb(stk, customBlob) {
-    const caption = (editorText.trim() || stk.captionTop) + " — SigmaOG WA Stickers";
-    const shareUrl = window.location.href;
-    try {
-      if (navigator.share) {
-        if (customBlob && navigator.canShare) {
-          const file = new File([customBlob], stk.id + "_edited.png", { type: "image/png" });
-          if (navigator.canShare({ files: [file] })) {
-            await navigator.share({ title: stk.captionTop, text: caption, files: [file] });
-            return;
-          }
-        }
-        await navigator.share({ title: stk.captionTop, text: caption, url: shareUrl });
+  function renderStickerPreviewBlob(stk) {
+    return new Promise((resolve) => {
+      const imgEl = document.getElementById("modalStickerImg");
+      if (!imgEl || !imgEl.complete || imgEl.naturalWidth === 0) {
+        resolve(null);
         return;
       }
-    } catch (err) {
-      if (err && err.name === "AbortError") return;
+      try {
+        const size = 512;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        const pad = 20;
+        const drawSide = size - pad * 2;
+        const radius = Math.round(drawSide * 0.14);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(pad, pad, drawSide, drawSide, radius);
+        ctx.clip();
+        ctx.drawImage(imgEl, pad, pad, drawSide, drawSide);
+        ctx.restore();
+
+        const drawCaption = (text, y, fill) => {
+          const clean = (text || "").trim().toUpperCase();
+          if (!clean) return;
+          ctx.font = "900 38px 'Outfit', system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.lineWidth = 9;
+          ctx.lineJoin = "round";
+          ctx.strokeStyle = "#0B0E14";
+          ctx.strokeText(clean, size / 2, y, size - 56);
+          ctx.fillStyle = fill;
+          ctx.fillText(clean, size / 2, y, size - 56);
+        };
+
+        drawCaption(stk.captionTop, 64, "#FFFFFF");
+        drawCaption(stk.captionBottom, size - 64, "#FFB300");
+
+        canvas.toBlob((blob) => resolve(blob || null), "image/png");
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  async function buildStickerShareFile(stk, customBlob) {
+    const safeName = (stk.id || "sigmaog_sticker").replace(/[^a-z0-9_-]/gi, "_");
+
+    if (customBlob instanceof Blob) {
+      return new File([customBlob], safeName + "_edited.png", {
+        type: customBlob.type || "image/png"
+      });
     }
-    const waUrl = "https://wa.me/?text=" + encodeURIComponent(caption + " " + shareUrl);
-    window.open(waUrl, "_blank", "noopener,noreferrer");
-    showToast("Opened WhatsApp share!");
+
+    // 1. Render crisp 512x512 PNG sticker with captions from the selected preview
+    const renderedBlob = await renderStickerPreviewBlob(stk);
+    if (renderedBlob) {
+      return new File([renderedBlob], safeName + ".png", { type: "image/png" });
+    }
+
+    // 2. Fallback: fetch the raw sticker image bytes directly (works for CORS-enabled sources)
+    const imgEl = document.getElementById("modalStickerImg");
+    const srcUrl = (imgEl && (imgEl.currentSrc || imgEl.src)) || "";
+    if (srcUrl) {
+      try {
+        const res = await fetch(srcUrl, { mode: "cors" });
+        if (res.ok) {
+          const blob = await res.blob();
+          if (blob && blob.size > 0) {
+            const mime = blob.type && blob.type.startsWith("image/") ? blob.type : "image/jpeg";
+            const ext = mime.includes("png") ? "png" : mime.includes("webp") ? "webp" : "jpg";
+            return new File([blob], safeName + "." + ext, { type: mime });
+          }
+        }
+      } catch {
+        // Cross-origin image host blocked raw byte fetch; fall back to link sharing below
+      }
+    }
+    return null;
+  }
+
+  async function shareStickerToWhatsApp(stk, customBlob, triggerBtn) {
+    const caption = (editorText.trim() || stk.captionTop) + " — SigmaOG WA Stickers";
+    const shareUrl = stk.externalUrl && isSafeHttpsUrl(stk.externalUrl) ? stk.externalUrl : window.location.href;
+    const labelSpan = triggerBtn ? triggerBtn.querySelector("span") : null;
+    const originalText = labelSpan ? labelSpan.textContent : (triggerBtn ? triggerBtn.textContent : "");
+
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      if (labelSpan) {
+        labelSpan.textContent = "Preparing Sticker...";
+      } else {
+        triggerBtn.textContent = "Preparing Sticker...";
+      }
+    }
+
+    try {
+      if (typeof navigator.share === "function") {
+        const imageFile = await buildStickerShareFile(stk, customBlob);
+
+        if (imageFile && typeof navigator.canShare === "function" && navigator.canShare({ files: [imageFile] })) {
+          await navigator.share({
+            title: stk.captionTop,
+            text: caption,
+            files: [imageFile]
+          });
+          showToast("Sticker image shared!");
+          return;
+        }
+
+        // Browser supports Web Share API but not file attachments — share sticker text + link
+        await navigator.share({
+          title: stk.captionTop,
+          text: caption,
+          url: shareUrl
+        });
+        showToast("Shared sticker!");
+        return;
+      }
+
+      // Desktop / unsupported browser fallback: open WhatsApp share directly
+      const waUrl = "https://wa.me/?text=" + encodeURIComponent(caption + " " + shareUrl);
+      window.open(waUrl, "_blank", "noopener,noreferrer");
+      showToast("Web Share unavailable here — opened WhatsApp share!");
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        return;
+      }
+      const waUrl = "https://wa.me/?text=" + encodeURIComponent(caption + " " + shareUrl);
+      window.open(waUrl, "_blank", "noopener,noreferrer");
+      showToast("Opened WhatsApp share!");
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        if (labelSpan) {
+          labelSpan.textContent = originalText;
+        } else {
+          triggerBtn.textContent = originalText;
+        }
+      }
+    }
   }
 
   function exportEditedCanvasBlob(callback) {
@@ -946,9 +1068,14 @@
       if (currentModalSticker) runSigmaFaceDownload(currentModalSticker);
     });
 
-    document.getElementById("modalShareStickerBtn").addEventListener("click", () => {
-      if (currentModalSticker) shareStickerWeb(currentModalSticker, null);
-    });
+    const modalShareWhatsAppBtn = document.getElementById("modalShareWhatsAppBtn");
+    if (modalShareWhatsAppBtn) {
+      modalShareWhatsAppBtn.addEventListener("click", () => {
+        if (currentModalSticker) {
+          shareStickerToWhatsApp(currentModalSticker, null, modalShareWhatsAppBtn);
+        }
+      });
+    }
 
     document.getElementById("modalEditStickerBtn").addEventListener("click", () => {
       if (!currentModalSticker) return;
@@ -1024,10 +1151,11 @@
       });
     });
 
-    document.getElementById("editorShareBtn").addEventListener("click", () => {
+    const editorShareBtn = document.getElementById("editorShareBtn");
+    editorShareBtn.addEventListener("click", () => {
       if (!currentModalSticker) return;
       const stk = currentModalSticker;
-      exportEditedCanvasBlob((blob) => shareStickerWeb(stk, blob));
+      exportEditedCanvasBlob((blob) => shareStickerToWhatsApp(stk, blob, editorShareBtn));
     });
 
     document.getElementById("modalGetAppBtn").addEventListener("click", () => {
