@@ -3,10 +3,11 @@
 <!-- LIVE_LINKS_START -->
 ## Open Live Website & Download Android App
 
-> **Note:** Push this repo to GitHub and enable **Settings -> Pages -> Source: GitHub Actions**. The workflow automatically replaces the links below with your real live clickable URLs!
+[![Open Live Website](https://img.shields.io/badge/Open_Live_Website-25D366?style=for-the-badge)](https://sigmatrickspk-tech.github.io/SIGMAOG-WA-STICKERS/) [![Download Android APK](https://img.shields.io/badge/Download_Android_APK-FFB300?style=for-the-badge)](https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest/download/SigmaOG-WA-Stickers.apk)
 
-- **Open Website:** `https://<YOUR_GITHUB_USERNAME>.github.io/<YOUR_REPO_NAME>/`
-- **Direct Android APK Download:** `https://github.com/<YOUR_GITHUB_USERNAME>/<YOUR_REPO_NAME>/releases/latest/download/SigmaOG-WA-Stickers.apk`
+- **Open Live Website:** [https://sigmatrickspk-tech.github.io/SIGMAOG-WA-STICKERS/](https://sigmatrickspk-tech.github.io/SIGMAOG-WA-STICKERS/)
+- **Direct Android APK Download:** [https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest/download/SigmaOG-WA-Stickers.apk](https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest/download/SigmaOG-WA-Stickers.apk)
+- **All APK Releases:** [https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest](https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest)
 <!-- LIVE_LINKS_END -->
 
 Android WhatsApp sticker pack creator featuring photorealistic Desi & viral meme packs, live internet memes, real meme sound effects & custom audio, interactive animations, AI Sticker Studio, an auto-sliding banner carousel, FAQ/Support desk, Google + Email/Password CAPTCHA Sign-In, and a PIN-locked Admin Panel with automatic Session Out.
