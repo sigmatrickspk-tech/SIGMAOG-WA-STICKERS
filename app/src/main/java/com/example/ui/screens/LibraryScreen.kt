@@ -108,6 +108,7 @@ fun LibraryScreen(
     onDeleteFolder: (folderId: String) -> Unit,
     onTogglePackInFolder: (folderId: String, packId: String) -> Unit,
     onGoToStudio: () -> Unit,
+    onCopyPackLink: (PackWithStickers) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(TAB_OFFLINE) }
@@ -807,7 +808,8 @@ fun LibraryScreen(
                                 onDownloadOffline = { onDownloadOffline(pws.pack.id) },
                                 onStickerTap = onStickerTap,
                                 favoriteStickerIds = favoriteStickerIds,
-                                onToggleFavorite = onToggleFavorite
+                                onToggleFavorite = onToggleFavorite,
+                                onCopyPackLink = { onCopyPackLink(pws) }
                             )
                         }
                     }

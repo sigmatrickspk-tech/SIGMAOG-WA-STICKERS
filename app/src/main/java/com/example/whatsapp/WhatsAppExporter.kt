@@ -2,15 +2,23 @@ package com.example.whatsapp
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
 import com.example.data.PackWithStickers
 import com.example.data.StickerEntity
 import java.io.File
+
+sealed interface WhatsAppPreparedExport {
+    data class Ready(val intent: Intent, val targetPackage: String?) : WhatsAppPreparedExport
+    data class NeedMoreStickers(val currentCount: Int) : WhatsAppPreparedExport
+    data object WhatsAppNotInstalled : WhatsAppPreparedExport
+}
 
 sealed interface WhatsAppExportResult {
     data class Launched(val packageName: String) : WhatsAppExportResult
@@ -20,28 +28,95 @@ sealed interface WhatsAppExportResult {
 }
 
 object WhatsAppExporter {
-    private const val ACTION_ENABLE_STICKER_PACK = "com.whatsapp.intent.action.ENABLE_STICKER_PACK"
-    private const val EXTRA_STICKER_PACK_ID = "sticker_pack_id"
-    private const val EXTRA_STICKER_PACK_AUTHORITY = "sticker_pack_authority"
-    private const val EXTRA_STICKER_PACK_NAME = "sticker_pack_name"
+    const val ACTION_ENABLE_STICKER_PACK = "com.whatsapp.intent.action.ENABLE_STICKER_PACK"
+    const val EXTRA_STICKER_PACK_ID = "sticker_pack_id"
+    const val EXTRA_STICKER_PACK_AUTHORITY = "sticker_pack_authority"
+    const val EXTRA_STICKER_PACK_NAME = "sticker_pack_name"
+    const val EXTRA_VALIDATION_ERROR = "validation_error"
+
+    const val WEB_BASE_URL = "https://sigmaog-wa-stickers.vercel.app"
+    const val APP_PACK_SCHEME = "sigmaog"
 
     private const val WHATSAPP_CONSUMER = "com.whatsapp"
     private const val WHATSAPP_BUSINESS = "com.whatsapp.w4b"
 
+    /**
+     * Builds the canonical shareable online link for any SigmaOG WhatsApp sticker pack.
+     * Opening this URL in a browser opens the pack preview on the live website, and opening it
+     * on Android devices with SigmaOG installed can deep-link straight to the pack inside the app.
+     */
+    fun buildPackOnlineUrl(packId: String): String {
+        val cleanId = packId.trim().ifBlank { "pack_real_desi_memes" }
+        return "$WEB_BASE_URL/?pack=${Uri.encode(cleanId)}"
+    }
+
+    fun copyPackOnlineLink(context: Context, pack: PackWithStickers): String {
+        val url = buildPackOnlineUrl(pack.pack.id)
+        runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("${pack.pack.name} Sticker Pack Link", url))
+        }
+        return url
+    }
+
+    fun sharePackOnlineLink(context: Context, pack: PackWithStickers): Boolean {
+        val url = buildPackOnlineUrl(pack.pack.id)
+        val count = pack.publishedStickers.size.coerceAtLeast(pack.stickers.size)
+        val shareText = "Get the '${pack.pack.name}' WhatsApp Sticker Pack ($count stickers) online on SigmaOG WA Stickers:\n$url"
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "${pack.pack.name} — WhatsApp Sticker Pack")
+            putExtra(Intent.EXTRA_TEXT, shareText)
+        }
+        return runCatching {
+            val chooser = Intent.createChooser(intent, "Share WhatsApp Sticker Pack Link").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Builds the official WhatsApp ENABLE_STICKER_PACK Intent.
+     * IMPORTANT: Do NOT attach FLAG_ACTIVITY_NEW_TASK here — WhatsApp's AddThirdPartyStickerPackActivity
+     * verifies getCallingPackage() via startActivityForResult() from the foreground Activity and silently
+     * closes without showing any UI if launched with FLAG_ACTIVITY_NEW_TASK.
+     */
     fun buildAddToWhatsAppIntent(pack: PackWithStickers, targetPackage: String? = null): Intent {
         return Intent(ACTION_ENABLE_STICKER_PACK).apply {
             putExtra(EXTRA_STICKER_PACK_ID, pack.pack.id)
             putExtra(EXTRA_STICKER_PACK_AUTHORITY, StickerContentProvider.AUTHORITY)
             putExtra(EXTRA_STICKER_PACK_NAME, pack.pack.name)
-            if (targetPackage != null) {
+            if (!targetPackage.isNullOrBlank()) {
                 setPackage(targetPackage)
             }
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }
 
-    fun findInstalledWhatsAppPackage(context: Context): String? {
+    fun findInstalledWhatsAppPackages(context: Context): List<String> {
         val pm = context.packageManager
+        val matched = linkedSetOf<String>()
+
+        // 1. Query activities that explicitly handle ENABLE_STICKER_PACK
+        runCatching {
+            val probe = Intent(ACTION_ENABLE_STICKER_PACK)
+            val activities = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(
+                    probe,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+            activities.forEach { info ->
+                val pkg = info.activityInfo?.packageName
+                if (!pkg.isNullOrBlank()) matched.add(pkg)
+            }
+        }
+
+        // 2. Also verify consumer & business WhatsApp packages directly via PackageManager
         for (pkg in listOf(WHATSAPP_CONSUMER, WHATSAPP_BUSINESS)) {
             val installed = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -52,32 +127,62 @@ object WhatsAppExporter {
                 }
                 true
             }.getOrDefault(false)
-            if (installed) return pkg
+            if (installed) matched.add(pkg)
         }
-        return null
+        return matched.toList()
+    }
+
+    fun findInstalledWhatsAppPackage(context: Context): String? {
+        val packages = findInstalledWhatsAppPackages(context)
+        return when {
+            WHATSAPP_CONSUMER in packages -> WHATSAPP_CONSUMER
+            WHATSAPP_BUSINESS in packages -> WHATSAPP_BUSINESS
+            else -> packages.firstOrNull()
+        }
+    }
+
+    /**
+     * Prepares the official WhatsApp startActivityForResult Intent for the foreground Activity.
+     * When both WhatsApp and WhatsApp Business are installed, leaves targetPackage null so Android
+     * presents a clean picker while preserving getCallingPackage() for WhatsApp's security check.
+     */
+    fun preparePackExport(context: Context, pack: PackWithStickers): WhatsAppPreparedExport {
+        val validStickers = pack.publishedStickers
+        if (validStickers.size < 3) {
+            return WhatsAppPreparedExport.NeedMoreStickers(validStickers.size)
+        }
+
+        val packages = findInstalledWhatsAppPackages(context)
+        if (packages.isEmpty()) {
+            return WhatsAppPreparedExport.WhatsAppNotInstalled
+        }
+
+        val targetPkg = if (packages.size == 1) packages.first() else null
+        val intent = buildAddToWhatsAppIntent(pack, targetPkg)
+        return WhatsAppPreparedExport.Ready(intent = intent, targetPackage = targetPkg)
     }
 
     fun exportPackToWhatsApp(context: Context, pack: PackWithStickers): WhatsAppExportResult {
-        if (pack.stickers.size < 3) {
-            return WhatsAppExportResult.NeedMoreStickers(pack.stickers.size)
-        }
-
-        val installedPkg = findInstalledWhatsAppPackage(context)
-        if (installedPkg != null) {
-            return try {
-                val intent = buildAddToWhatsAppIntent(pack, installedPkg)
-                context.startActivity(intent)
-                WhatsAppExportResult.Launched(installedPkg)
-            } catch (e: ActivityNotFoundException) {
+        return when (val prepared = preparePackExport(context, pack)) {
+            is WhatsAppPreparedExport.NeedMoreStickers ->
+                WhatsAppExportResult.NeedMoreStickers(prepared.currentCount)
+            is WhatsAppPreparedExport.WhatsAppNotInstalled ->
                 WhatsAppExportResult.WhatsAppNotInstalled(fallbackShared = sharePackPreviewFallback(context, pack))
-            } catch (e: Exception) {
-                WhatsAppExportResult.Failed(e.localizedMessage ?: "Could not open WhatsApp.")
+            is WhatsAppPreparedExport.Ready -> {
+                try {
+                    val launchIntent = Intent(prepared.intent)
+                    if (context !is android.app.Activity) {
+                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(launchIntent)
+                    WhatsAppExportResult.Launched(prepared.targetPackage ?: WHATSAPP_CONSUMER)
+                } catch (e: ActivityNotFoundException) {
+                    WhatsAppExportResult.WhatsAppNotInstalled(fallbackShared = sharePackPreviewFallback(context, pack))
+                } catch (e: Exception) {
+                    WhatsAppExportResult.Failed(e.localizedMessage ?: "Could not open WhatsApp.")
+                }
             }
         }
-
-        // If WhatsApp isn't installed (e.g. emulator), still open the system share sheet for easy sharing
-        val shared = sharePackPreviewFallback(context, pack)
-        return WhatsAppExportResult.WhatsAppNotInstalled(fallbackShared = shared)
     }
 
     /**
@@ -253,7 +358,7 @@ object WhatsAppExporter {
         }.getOrDefault(false)
     }
 
-    private fun sharePackPreviewFallback(context: Context, pack: PackWithStickers): Boolean {
+    fun sharePackPreviewFallback(context: Context, pack: PackWithStickers): Boolean {
         val firstSticker = pack.orderedStickers.firstOrNull { it.imagePath.isNotBlank() } ?: return false
         return shareSingleSticker(context, firstSticker)
     }

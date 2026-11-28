@@ -98,6 +98,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -137,25 +138,27 @@ private suspend fun signInWithGoogleCredentialManager(
     activity: Activity,
     silentAuto: Boolean
 ): Result<Unit> {
-    return try {
-        val credentialManager = CredentialManager.create(activity)
-        val serverClientId = activity.getString(R.string.default_web_client_id)
-        val option = if (silentAuto) {
-            GetGoogleIdOption.Builder()
-                .setFilterByAuthorizedAccounts(true)
-                .setServerClientId(serverClientId)
-                .setAutoSelectEnabled(true)
-                .build()
-        } else {
-            GetSignInWithGoogleOption.Builder(serverClientId).build()
-        }
+    val serverClientId = runCatching {
+        activity.getString(R.string.default_web_client_id)
+    }.getOrDefault("").trim()
+
+    if (serverClientId.isBlank() || serverClientId.contains("cibuildplaceholder", ignoreCase = true)) {
+        return Result.failure(
+            IllegalStateException(
+                "Google Sign-In requires Firebase credentials in this APK build. Use Email & Password + CAPTCHA below to sign in instantly!"
+            )
+        )
+    }
+
+    val credentialManager = CredentialManager.create(activity)
+
+    suspend fun attemptCredentialOption(option: androidx.credentials.CredentialOption): Result<Unit> {
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(option)
             .build()
-
         val response = credentialManager.getCredential(activity, request)
         val credential = response.credential
-        if (credential is CustomCredential &&
+        return if (credential is CustomCredential &&
             credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
         ) {
             val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
@@ -165,17 +168,72 @@ private suspend fun signInWithGoogleCredentialManager(
         } else {
             Result.failure(IllegalStateException("Unsupported credential type returned."))
         }
+    }
+
+    if (silentAuto) {
+        return try {
+            val silentOption = GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(true)
+                .setServerClientId(serverClientId)
+                .setAutoSelectEnabled(true)
+                .build()
+            attemptCredentialOption(silentOption)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // Interactive Step 1: Official Jetpack Credential Manager Sign-In with Google button flow
+    var lastError: Exception? = null
+    try {
+        val signInOption = GetSignInWithGoogleOption.Builder(serverClientId).build()
+        return attemptCredentialOption(signInOption)
     } catch (e: GetCredentialCancellationException) {
         Log.w(TAG, "User cancelled Google Sign-In", e)
-        Result.failure(e)
-    } catch (e: NoCredentialException) {
-        Log.w(TAG, "No authorized Google credential available for silent sign-in", e)
-        Result.failure(e)
+        return Result.failure(e)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.e(TAG, "Google Sign-In failed", e)
-        Result.failure(e)
+        Log.w(TAG, "GetSignInWithGoogleOption failed, retrying with GetGoogleIdOption", e)
+        lastError = e
+    }
+
+    // Interactive Step 2: Retry with GetGoogleIdOption(filterByAuthorizedAccounts = false)
+    // Fixes ColorOS/Realme/Oppo/MIUI devices where GetSignInWithGoogleOption throws NoCredentialException
+    try {
+        val googleIdOption = GetGoogleIdOption.Builder()
+            .setFilterByAuthorizedAccounts(false)
+            .setServerClientId(serverClientId)
+            .setAutoSelectEnabled(false)
+            .build()
+        return attemptCredentialOption(googleIdOption)
+    } catch (e: GetCredentialCancellationException) {
+        Log.w(TAG, "User cancelled Google ID Sign-In", e)
+        return Result.failure(e)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "GetGoogleIdOption failed, falling back to Firebase Google OAuth browser flow", e)
+        lastError = e
+    }
+
+    // Interactive Step 3: Official Firebase Auth Google OAuth browser flow (Chrome Custom Tab)
+    // Works on real Android devices even when OEM Credential Manager or SHA-1 Play Services rejects native sheet
+    return try {
+        val provider = OAuthProvider.newBuilder("google.com")
+            .addCustomParameter("prompt", "select_account")
+            .build()
+        FirebaseAuth.getInstance()
+            .startActivityForSignInWithProvider(activity, provider)
+            .await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "Firebase Google OAuth fallback failed", e)
+        Result.failure(lastError ?: e)
     }
 }
 

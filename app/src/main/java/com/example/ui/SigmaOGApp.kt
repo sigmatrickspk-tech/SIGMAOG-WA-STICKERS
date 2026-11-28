@@ -1,5 +1,8 @@
 package com.example.ui
 
+import android.content.ActivityNotFoundException
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -57,11 +60,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.AppSettings
 import com.example.data.AudioTrimRange
+import com.example.data.PackWithStickers
 import com.example.data.PreferencesManager
 import com.example.data.RealInternetMeme
 import com.example.data.SeedPacksCatalog
 import com.example.data.TicketStatus
 import com.example.security.SecurityUtils
+import com.example.whatsapp.WhatsAppExporter
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.signOutGoogleAndFirebase
 import com.example.ui.components.RealMemePreviewDialog
@@ -99,7 +104,10 @@ enum class AppDestination(
  * as well as Email & Password + CAPTCHA sessions, isolating ViewModel state per UID using key(uid).
  */
 @Composable
-fun SigmaOGApp() {
+fun SigmaOGApp(
+    deepLinkPackId: String? = null,
+    onDeepLinkConsumed: () -> Unit = {}
+) {
     val context = LocalContext.current
     val auth = remember { FirebaseAuth.getInstance() }
     val preferences = remember(context) { PreferencesManager(context.applicationContext) }
@@ -129,7 +137,9 @@ fun SigmaOGApp() {
         key(activeUid) {
             AuthenticatedSigmaOGApp(
                 uid = activeUid,
-                viewModel = viewModel(key = "main_$activeUid")
+                viewModel = viewModel(key = "main_$activeUid"),
+                deepLinkPackId = deepLinkPackId,
+                onDeepLinkConsumed = onDeepLinkConsumed
             )
         }
     }
@@ -139,7 +149,9 @@ fun SigmaOGApp() {
 @Composable
 private fun AuthenticatedSigmaOGApp(
     uid: String,
-    viewModel: MainViewModel
+    viewModel: MainViewModel,
+    deepLinkPackId: String? = null,
+    onDeepLinkConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -155,6 +167,7 @@ private fun AuthenticatedSigmaOGApp(
     val realInternetMemes by viewModel.realInternetMemes.collectAsStateWithLifecycle()
     val isLoadingRealMemes by viewModel.isLoadingRealMemes.collectAsStateWithLifecycle()
     val savingMemeId by viewModel.savingMemeId.collectAsStateWithLifecycle()
+    val isExportingLivePack by viewModel.isExportingLivePack.collectAsStateWithLifecycle()
     val supportTickets by viewModel.supportTickets.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
@@ -174,6 +187,7 @@ private fun AuthenticatedSigmaOGApp(
     val lastAutoCropInfo by viewModel.lastAutoCropInfo.collectAsStateWithLifecycle()
     val stickerFolders by viewModel.stickerFolders.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val pendingWhatsAppExport by viewModel.pendingWhatsAppExport.collectAsStateWithLifecycle()
 
     val playingStickerId by viewModel.voiceManager.playingStickerId.collectAsStateWithLifecycle()
     val isRecordingVoice by viewModel.voiceManager.isRecording.collectAsStateWithLifecycle()
@@ -186,8 +200,54 @@ private fun AuthenticatedSigmaOGApp(
     var previewStickerId by rememberSaveable(uid) { mutableStateOf<String?>(null) }
     var editingStickerId by rememberSaveable(uid) { mutableStateOf<String?>(null) }
     var previewRealMeme by remember { mutableStateOf<RealInternetMeme?>(null) }
+    var activeWhatsAppExportPack by remember { mutableStateOf<PackWithStickers?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val whatsAppExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { activityResult ->
+        val pack = activeWhatsAppExportPack
+        activeWhatsAppExportPack = null
+        if (pack != null) {
+            val validationError = activityResult.data?.getStringExtra(WhatsAppExporter.EXTRA_VALIDATION_ERROR)
+            viewModel.onWhatsAppExportResult(
+                pack = pack,
+                resultCode = activityResult.resultCode,
+                validationError = validationError
+            )
+        }
+    }
+
+    LaunchedEffect(pendingWhatsAppExport) {
+        val pending = pendingWhatsAppExport ?: return@LaunchedEffect
+        activeWhatsAppExportPack = pending.pack
+        viewModel.consumePendingWhatsAppExport()
+        try {
+            whatsAppExportLauncher.launch(pending.intent)
+        } catch (_: ActivityNotFoundException) {
+            activeWhatsAppExportPack = null
+            viewModel.onWhatsAppExportLaunchFailed(pending.pack)
+        } catch (_: Exception) {
+            activeWhatsAppExportPack = null
+            viewModel.onWhatsAppExportLaunchFailed(pending.pack)
+        }
+    }
+
+    LaunchedEffect(deepLinkPackId, publishedPacks) {
+        val requestedId = deepLinkPackId?.trim().takeIf { !it.isNullOrBlank() } ?: return@LaunchedEffect
+        if (publishedPacks.isEmpty()) return@LaunchedEffect
+        val matched = publishedPacks.firstOrNull { it.pack.id.equals(requestedId, ignoreCase = true) }
+            ?: publishedPacks.firstOrNull { it.pack.id == "pack_real_desi_memes" }
+            ?: publishedPacks.firstOrNull()
+        if (matched != null) {
+            showHelpSupport = false
+            showAdminPanel = false
+            openPackId = matched.pack.id
+            viewModel.showMessage("Opened '${matched.pack.name}' — tap Add to WhatsApp!")
+        }
+        onDeepLinkConsumed()
+    }
 
     LaunchedEffect(snackbarMessage) {
         val msg = snackbarMessage
@@ -268,6 +328,7 @@ private fun AuthenticatedSigmaOGApp(
             onPlayVoice = { viewModel.playStickerVoice(sticker) },
             onStopVoice = { viewModel.stopVoice() },
             onShareSticker = { includeVoice -> viewModel.shareSticker(sticker, includeVoice) },
+            onCopyPackLink = { viewModel.copyPackOnlineLink(parentPack) },
             onDismiss = { previewStickerId = null }
         )
     }
@@ -313,8 +374,14 @@ private fun AuthenticatedSigmaOGApp(
             meme = meme,
             isPlayingAudio = playingStickerId == "sfx_preview_${meme.suggestedSfx.key}",
             isSaving = savingMemeId == meme.id,
+            isExportingPack = isExportingLivePack,
             onPlayAudio = { viewModel.previewRealMemeAudio(meme) },
             onStopAudio = { viewModel.stopVoice() },
+            onAddToWhatsAppPack = {
+                viewModel.addLiveMemesPackToWhatsApp(priorityMeme = meme) {
+                    previewRealMeme = null
+                }
+            },
             onSaveAsSticker = {
                 viewModel.saveRealInternetMemeAsSticker(meme) { savedPackId ->
                     previewRealMeme = null
@@ -376,7 +443,9 @@ private fun AuthenticatedSigmaOGApp(
             onAddMoreInStudio = {
                 openPackId = null
                 currentDestination = AppDestination.STUDIO
-            }
+            },
+            onCopyPackLink = { viewModel.copyPackOnlineLink(openPack) },
+            onSharePackLink = { viewModel.sharePackOnlineLink(openPack) }
         )
         return
     }
@@ -545,7 +614,12 @@ private fun AuthenticatedSigmaOGApp(
                             },
                             onToggleFavorite = viewModel::toggleFavoriteSticker,
                             onNavigateToStudio = { currentDestination = AppDestination.STUDIO },
-                            onNavigateToTrends = { currentDestination = AppDestination.TRENDS }
+                            onNavigateToTrends = { currentDestination = AppDestination.TRENDS },
+                            isExportingLivePack = isExportingLivePack,
+                            onAddLiveMemesPackToWhatsApp = { meme ->
+                                viewModel.addLiveMemesPackToWhatsApp(priorityMeme = meme)
+                            },
+                            onCopyPackLink = viewModel::copyPackOnlineLink
                         )
 
                         AppDestination.STUDIO -> AiStudioScreen(
@@ -615,7 +689,8 @@ private fun AuthenticatedSigmaOGApp(
                                 viewModel.recordRecentStickerInteraction(it.id)
                                 previewStickerId = it.id
                             },
-                            onToggleFavorite = viewModel::toggleFavoriteSticker
+                            onToggleFavorite = viewModel::toggleFavoriteSticker,
+                            onCopyPackLink = viewModel::copyPackOnlineLink
                         )
 
                         AppDestination.LIBRARY -> LibraryScreen(
@@ -640,7 +715,8 @@ private fun AuthenticatedSigmaOGApp(
                             onUpdateFolder = viewModel::updateStickerFolder,
                             onDeleteFolder = viewModel::deleteStickerFolder,
                             onTogglePackInFolder = viewModel::togglePackInFolder,
-                            onGoToStudio = { currentDestination = AppDestination.STUDIO }
+                            onGoToStudio = { currentDestination = AppDestination.STUDIO },
+                            onCopyPackLink = viewModel::copyPackOnlineLink
                         )
                     }
                 }

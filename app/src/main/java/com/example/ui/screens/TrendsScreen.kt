@@ -73,6 +73,7 @@ fun TrendsScreen(
     onDownloadOffline: (String) -> Unit,
     onStickerTap: (StickerEntity) -> Unit,
     onToggleFavorite: (StickerEntity, String) -> Unit,
+    onCopyPackLink: (PackWithStickers) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val trendingPacks = remember(packs) {
@@ -254,7 +255,8 @@ fun TrendsScreen(
                     onDownloadOffline = { onDownloadOffline(pws.pack.id) },
                     onStickerTap = onStickerTap,
                     favoriteStickerIds = favoriteStickerIds,
-                    onToggleFavorite = onToggleFavorite
+                    onToggleFavorite = onToggleFavorite,
+                    onCopyPackLink = { onCopyPackLink(pws) }
                 )
             }
         }

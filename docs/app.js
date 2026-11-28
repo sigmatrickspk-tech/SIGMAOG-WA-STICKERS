@@ -7,6 +7,7 @@
   const STICKERS = [
     {
       id: "stk_sigma_boss",
+      packId: "pack_real_desi_memes",
       packName: "Real Desi Memes Vol. 1",
       captionTop: "SIGMA MODE",
       captionBottom: "NO REPLY ONLY ATTITUDE",
@@ -22,6 +23,7 @@
     },
     {
       id: "stk_shocked_bro",
+      packId: "pack_real_desi_memes",
       packName: "Real Desi Memes Vol. 1",
       captionTop: "KYA BOLTI PUBLIC",
       captionBottom: "FULL SHOCK HO GAYA",
@@ -37,6 +39,7 @@
     },
     {
       id: "stk_laughing_roast",
+      packId: "pack_sigmaog_roast",
       packName: "Sigma Roast Factory",
       captionTop: "BHAI ROAST HO GAYA",
       captionBottom: "EMOTIONAL DAMAGE",
@@ -52,6 +55,7 @@
     },
     {
       id: "stk_moye_moye",
+      packId: "pack_real_desi_memes",
       packName: "Real Desi Memes Vol. 1",
       captionTop: "MOYE MOYE",
       captionBottom: "SEEN PE CHHOD DIYA",
@@ -67,6 +71,7 @@
     },
     {
       id: "stk_chai_uncle",
+      packId: "pack_scene_kya_hai",
       packName: "Chai Vibes & Desi Swag",
       captionTop: "CHAI PE CHARCHA",
       captionBottom: "SUBAH HO GAYI BRO",
@@ -82,6 +87,7 @@
     },
     {
       id: "stk_cricket_six",
+      packId: "pack_kya_bolti_public",
       packName: "Street Hype & Cricket",
       captionTop: "OUT OF THE PARK",
       captionBottom: "SIXER MOMENT",
@@ -97,6 +103,7 @@
     },
     {
       id: "stk_biryani_boss",
+      packId: "pack_scene_kya_hai",
       packName: "Chai Vibes & Desi Swag",
       captionTop: "BIRYANI FIRST",
       captionBottom: "BAKI BAAD MEIN",
@@ -112,6 +119,7 @@
     },
     {
       id: "stk_paisa_barbaad",
+      packId: "pack_sigmaog_roast",
       packName: "Sigma Roast Factory",
       captionTop: "PAISA BARBAAD",
       captionBottom: "MONTH END VIBES",
@@ -857,9 +865,59 @@
     return null;
   }
 
+  function launchWhatsAppDeepLink(messageText) {
+    const encoded = encodeURIComponent(messageText);
+    const deepLink = "whatsapp://send?text=" + encoded;
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+
+    window.location.href = deepLink;
+    showToast("Opening WhatsApp...");
+
+    // On desktop browsers where whatsapp:// protocol may not be registered, fall back to WhatsApp Web if tab stays active
+    if (!isMobile) {
+      setTimeout(() => {
+        if (!document.hidden) {
+          window.open("https://wa.me/?text=" + encoded, "_blank", "noopener,noreferrer");
+        }
+      }, 900);
+    }
+  }
+
+  function buildOnlinePackUrl(stk) {
+    const packId = (stk && stk.packId) ? stk.packId : "pack_real_desi_memes";
+    return "https://sigmaog-wa-stickers.vercel.app/?pack=" + encodeURIComponent(packId);
+  }
+
+  async function copyOnlinePackLink(stk) {
+    const url = buildOnlinePackUrl(stk);
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(url);
+        showToast("Pack link copied: " + url);
+        return;
+      }
+    } catch {
+      // Fallback below
+    }
+    const ta = document.createElement("textarea");
+    ta.value = url;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand("copy");
+      showToast("Pack link copied: " + url);
+    } catch {
+      showToast("Pack link: " + url);
+    }
+    ta.remove();
+  }
+
   async function shareStickerToWhatsApp(stk, customBlob, triggerBtn) {
     const caption = (editorText.trim() || stk.captionTop) + " — SigmaOG WA Stickers";
-    const shareUrl = stk.externalUrl && isSafeHttpsUrl(stk.externalUrl) ? stk.externalUrl : window.location.href;
+    const shareUrl = stk.externalUrl && isSafeHttpsUrl(stk.externalUrl) ? stk.externalUrl : buildOnlinePackUrl(stk);
+    const shareMessage = caption + " " + shareUrl;
     const labelSpan = triggerBtn ? triggerBtn.querySelector("span") : null;
     const originalText = labelSpan ? labelSpan.textContent : (triggerBtn ? triggerBtn.textContent : "");
 
@@ -896,17 +954,13 @@
         return;
       }
 
-      // Desktop / unsupported browser fallback: open WhatsApp share directly
-      const waUrl = "https://wa.me/?text=" + encodeURIComponent(caption + " " + shareUrl);
-      window.open(waUrl, "_blank", "noopener,noreferrer");
-      showToast("Web Share unavailable here — opened WhatsApp share!");
+      // Fallback when Web Share API is unavailable: direct WhatsApp deep link
+      launchWhatsAppDeepLink(shareMessage);
     } catch (err) {
       if (err && err.name === "AbortError") {
         return;
       }
-      const waUrl = "https://wa.me/?text=" + encodeURIComponent(caption + " " + shareUrl);
-      window.open(waUrl, "_blank", "noopener,noreferrer");
-      showToast("Opened WhatsApp share!");
+      launchWhatsAppDeepLink(shareMessage);
     } finally {
       if (triggerBtn) {
         triggerBtn.disabled = false;
@@ -957,6 +1011,7 @@
 
         const previewObj = {
           id: "live_meme_" + idx,
+          packId: "pack_internet_real_memes",
           packName: "Live Web Feed • r/" + subreddit,
           captionTop: memeTitle.slice(0, 42).toUpperCase(),
           captionBottom: "LIVE INTERNET MEME",
@@ -1070,9 +1125,57 @@
 
     const modalShareWhatsAppBtn = document.getElementById("modalShareWhatsAppBtn");
     if (modalShareWhatsAppBtn) {
-      modalShareWhatsAppBtn.addEventListener("click", () => {
+      modalShareWhatsAppBtn.addEventListener("click", async () => {
+        const stk = currentModalSticker;
+        if (!stk) return;
+
+        const caption = stk.captionTop + " — SigmaOG WA Stickers";
+        const shareUrl = stk.externalUrl && isSafeHttpsUrl(stk.externalUrl) ? stk.externalUrl : buildOnlinePackUrl(stk);
+        const shareMessage = caption + " " + shareUrl;
+        const labelSpan = modalShareWhatsAppBtn.querySelector("span");
+        const originalText = labelSpan ? labelSpan.textContent : modalShareWhatsAppBtn.textContent;
+
+        modalShareWhatsAppBtn.disabled = true;
+        if (labelSpan) labelSpan.textContent = "Preparing Sticker...";
+
+        try {
+          if (typeof navigator.share === "function") {
+            const imageFile = await buildStickerShareFile(stk, null);
+            if (imageFile && typeof navigator.canShare === "function" && navigator.canShare({ files: [imageFile] })) {
+              await navigator.share({
+                title: stk.captionTop,
+                text: caption,
+                files: [imageFile]
+              });
+              showToast("Sticker image shared!");
+              return;
+            }
+            await navigator.share({
+              title: stk.captionTop,
+              text: caption,
+              url: shareUrl
+            });
+            showToast("Shared sticker!");
+          } else {
+            launchWhatsAppDeepLink(shareMessage);
+          }
+        } catch (err) {
+          if (err && err.name === "AbortError") {
+            return;
+          }
+          launchWhatsAppDeepLink(shareMessage);
+        } finally {
+          modalShareWhatsAppBtn.disabled = false;
+          if (labelSpan) labelSpan.textContent = originalText;
+        }
+      });
+    }
+
+    const modalCopyPackLinkBtn = document.getElementById("modalCopyPackLinkBtn");
+    if (modalCopyPackLinkBtn) {
+      modalCopyPackLinkBtn.addEventListener("click", () => {
         if (currentModalSticker) {
-          shareStickerToWhatsApp(currentModalSticker, null, modalShareWhatsAppBtn);
+          copyOnlinePackLink(currentModalSticker);
         }
       });
     }
@@ -1184,6 +1287,31 @@
     document.getElementById("refreshLiveMemesBtn").addEventListener("click", loadLiveInternetMemes);
   }
 
+  function handleIncomingPackQueryParam() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const packParam = (params.get("pack") || "").trim();
+      if (!packParam) return;
+
+      if (packParam === "pack_internet_real_memes") {
+        const liveSection = document.getElementById("live-memes");
+        if (liveSection) liveSection.scrollIntoView({ behavior: "smooth" });
+        showToast("Showing Live Internet Memes pack — open Android app for 1-click WhatsApp import!");
+        return;
+      }
+
+      const matched = STICKERS.find((s) => s.packId === packParam) || STICKERS[0];
+      if (matched) {
+        const stickersSection = document.getElementById("stickers");
+        if (stickersSection) stickersSection.scrollIntoView({ behavior: "smooth" });
+        openStickerModal(matched, false);
+        showToast("Opened '" + matched.packName + "' online pack!");
+      }
+    } catch {
+      // Ignore malformed query string
+    }
+  }
+
   // Boot
   initStaticAssetFallbacks();
   setupApkDownloadLinks();
@@ -1193,4 +1321,5 @@
   renderRecentlyUsed();
   renderStickerGrid();
   loadLiveInternetMemes();
+  handleIncomingPackQueryParam();
 })();

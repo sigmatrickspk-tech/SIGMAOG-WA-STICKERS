@@ -85,12 +85,12 @@ class StickerContentProvider : ContentProvider() {
             }
             STICKERS_CODE -> {
                 val id = uri.lastPathSegment ?: return null
-                val stickers = dao.getPublishedStickersForPackSync(id)
+                val stickers = dao.getPublishedStickersForPackSync(id).take(30)
                 val cursor = MatrixCursor(
                     arrayOf(STICKER_FILE_NAME_IN_QUERY, STICKER_FILE_EMOJI_IN_QUERY)
                 )
                 stickers.forEach { sticker ->
-                    cursor.addRow(arrayOf<Any>(sticker.fileName, sticker.emojis))
+                    cursor.addRow(arrayOf<Any>(sticker.fileName, sanitizeEmojis(sticker.emojis)))
                 }
                 cursor
             }
@@ -119,14 +119,20 @@ class StickerContentProvider : ContentProvider() {
             throw SecurityException("Sticker asset path escapes confined directory.")
         }
 
-        if (!file.exists()) {
+        if (!file.exists() || file.length() == 0L) {
             val dao = AppDatabase.getInstance(ctx).stickerDao()
             val packWithStickers = dao.getPackByIdSync(packId)
             if (packWithStickers != null && packWithStickers.pack.isPublished) {
                 if (fileName == "tray_icon.png") {
                     val firstStickerFile = packWithStickers.publishedStickers.firstOrNull()?.let { s ->
                         val f = renderer.getStickerFile(packId, s.fileName)
-                        if (!f.exists()) renderer.renderMemeStickerToWebP(s, packWithStickers.pack.isVoiced, packWithStickers.pack.isAnimated)
+                        if (!f.exists() || f.length() == 0L) {
+                            renderer.renderMemeStickerToWebP(
+                                s,
+                                packWithStickers.pack.isVoiced,
+                                packWithStickers.pack.isAnimated
+                            )
+                        }
                         f
                     }
                     renderer.generateTrayIcon(packId, firstStickerFile, packWithStickers.pack.coverDrawableName)
@@ -143,13 +149,13 @@ class StickerContentProvider : ContentProvider() {
             }
         }
 
-        if (!file.exists()) {
+        if (!file.exists() || file.length() == 0L) {
             Log.e(TAG, "Sticker asset file missing: ${file.name}")
             throw FileNotFoundException("Sticker file not found: $fileName")
         }
 
         val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-        return AssetFileDescriptor(pfd, 0, AssetFileDescriptor.UNKNOWN_LENGTH)
+        return AssetFileDescriptor(pfd, 0, file.length())
     }
 
     override fun getType(uri: Uri): String {
@@ -192,8 +198,8 @@ class StickerContentProvider : ContentProvider() {
             cursor.addRow(
                 arrayOf<Any>(
                     p.id,
-                    p.name,
-                    p.publisher,
+                    p.name.ifBlank { "SigmaOG Pack" }.take(128),
+                    p.publisher.ifBlank { "SigmaOG Studio" }.take(128),
                     "tray_icon.png",
                     "",
                     "",
@@ -201,13 +207,21 @@ class StickerContentProvider : ContentProvider() {
                     "",
                     "",
                     "",
-                    p.imageDataVersion,
-                    1,
+                    p.imageDataVersion.ifBlank { "1" },
+                    0,
                     0
                 )
             )
         }
         return cursor
+    }
+
+    private fun sanitizeEmojis(raw: String): String {
+        val cleaned = raw.split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .take(3)
+        return if (cleaned.isEmpty()) "🔥,😎" else cleaned.joinToString(",")
     }
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null

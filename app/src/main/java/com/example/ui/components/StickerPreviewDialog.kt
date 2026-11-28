@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
@@ -138,6 +139,7 @@ fun StickerPreviewDialog(
     onPlayVoice: () -> Unit,
     onStopVoice: () -> Unit,
     onShareSticker: (includeVoice: Boolean) -> Unit,
+    onCopyPackLink: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -315,6 +317,19 @@ fun StickerPreviewDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
+                        if (onCopyPackLink != null) {
+                            IconButton(
+                                onClick = onCopyPackLink,
+                                modifier = Modifier.testTag("preview_copy_pack_link_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Link,
+                                    contentDescription = "Copy online WhatsApp pack link",
+                                    tint = CyberGold
+                                )
+                            }
+                        }
+
                         IconButton(
                             onClick = onToggleFavorite,
                             modifier = Modifier.testTag("preview_favorite_btn")
@@ -1067,8 +1082,10 @@ fun RealMemePreviewDialog(
     meme: RealInternetMeme,
     isPlayingAudio: Boolean,
     isSaving: Boolean,
+    isExportingPack: Boolean = false,
     onPlayAudio: () -> Unit,
     onStopAudio: () -> Unit,
+    onAddToWhatsAppPack: () -> Unit = {},
     onSaveAsSticker: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1320,25 +1337,55 @@ fun RealMemePreviewDialog(
                 }
 
                 Button(
-                    onClick = {
-                        onSaveAsSticker()
-                    },
-                    enabled = !isSaving,
+                    onClick = onAddToWhatsAppPack,
+                    enabled = !isExportingPack && !isSaving,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("real_meme_preview_make_sticker_btn"),
+                        .height(52.dp)
+                        .testTag("real_meme_preview_add_whatsapp_btn"),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = WhatsAppEmerald,
                         contentColor = Color(0xFF04210F)
                     )
                 ) {
-                    if (isSaving) {
+                    if (isExportingPack) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
                             color = Color(0xFF04210F)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Preparing WhatsApp Pack...", style = MaterialTheme.typography.labelLarge)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Send,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Add to WhatsApp (1-Click Pack)", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        onSaveAsSticker()
+                    },
+                    enabled = !isSaving && !isExportingPack,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("real_meme_preview_make_sticker_btn"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan)
+                ) {
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = ElectricCyan
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Saving as WA Sticker...", style = MaterialTheme.typography.labelLarge)
@@ -1349,7 +1396,7 @@ fun RealMemePreviewDialog(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Make Sticker & Save Offline", style = MaterialTheme.typography.labelLarge)
+                        Text("Save Only to Library", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }

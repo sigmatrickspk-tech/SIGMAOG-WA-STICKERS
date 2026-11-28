@@ -25,10 +25,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -40,15 +43,19 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.PackWithStickers
@@ -59,10 +66,12 @@ import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CyberGold
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.ElevatedCarbon
 import com.example.ui.theme.HyperMagenta
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.OutlineCarbon
 import com.example.ui.theme.WhatsAppEmerald
+import com.example.whatsapp.WhatsAppExporter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,12 +86,15 @@ fun PackDetailScreen(
     onStickerTap: (StickerEntity) -> Unit,
     onToggleFavorite: (StickerEntity, String) -> Unit,
     onDeleteSticker: (StickerEntity) -> Unit,
-    onAddMoreInStudio: () -> Unit
+    onAddMoreInStudio: () -> Unit,
+    onCopyPackLink: () -> Unit = {},
+    onSharePackLink: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
     val pack = packWithStickers.pack
     val stickers = packWithStickers.orderedStickers
+    val onlinePackUrl = remember(pack.id) { WhatsAppExporter.buildPackOnlineUrl(pack.id) }
 
     Scaffold(
         containerColor = ObsidianBg,
@@ -213,6 +225,90 @@ fun PackDetailScreen(
                                     }
                                     Spacer(modifier = Modifier.width(5.dp))
                                     Text(if (pack.isDownloadedOffline) "Offline" else "Save", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+
+                            // Online Shareable WhatsApp Pack Link Panel
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pack_online_link_card"),
+                                shape = RoundedCornerShape(14.dp),
+                                color = ElevatedCarbon,
+                                border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.4f))
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Link,
+                                            contentDescription = null,
+                                            tint = CyberGold,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Online WhatsApp Pack Link",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = CyberGold
+                                        )
+                                    }
+                                    Text(
+                                        text = onlinePackUrl,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ElectricCyan,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = onCopyPackLink,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(44.dp)
+                                                .testTag("detail_copy_pack_link_btn"),
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.65f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberGold),
+                                            contentPadding = PaddingValues(horizontal = 10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ContentCopy,
+                                                contentDescription = "Copy online pack link",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Copy Link", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        OutlinedButton(
+                                            onClick = onSharePackLink,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(44.dp)
+                                                .testTag("detail_share_pack_link_btn"),
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.65f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
+                                            contentPadding = PaddingValues(horizontal = 10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Share,
+                                                contentDescription = "Share online pack link",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Share Link", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
                                 }
                             }
 

@@ -1,6 +1,8 @@
 package com.example.ui
 
+import android.app.Activity
 import android.app.Application
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
@@ -41,6 +43,7 @@ import java.util.UUID
 import com.example.security.SecurityUtils
 import com.example.whatsapp.WhatsAppExportResult
 import com.example.whatsapp.WhatsAppExporter
+import com.example.whatsapp.WhatsAppPreparedExport
 import com.example.worker.TrendWorkScheduler
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.auth.FirebaseAuth
@@ -215,6 +218,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _savingMemeId = MutableStateFlow<String?>(null)
     val savingMemeId: StateFlow<String?> = _savingMemeId.asStateFlow()
+
+    private val _isExportingLivePack = MutableStateFlow(false)
+    val isExportingLivePack: StateFlow<Boolean> = _isExportingLivePack.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -466,6 +472,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    data class PendingWhatsAppExport(
+        val pack: PackWithStickers,
+        val intent: Intent
+    )
+
+    private val _pendingWhatsAppExport = MutableStateFlow<PendingWhatsAppExport?>(null)
+    val pendingWhatsAppExport: StateFlow<PendingWhatsAppExport?> = _pendingWhatsAppExport.asStateFlow()
 
     private var cloudBannersJob: Job? = null
     private var cloudFavoritesJob: Job? = null
@@ -783,6 +797,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * True 1-click "Add to WhatsApp" for online Live Internet Memes:
+     * Downloads & converts the selected meme (if any) plus trending online memes into
+     * 512x512 WhatsApp-compliant WebP stickers inside `pack_internet_real_memes` so the pack
+     * always has >= 3 valid stickers + tray icon, then launches WhatsApp's official importer immediately.
+     */
+    fun addLiveMemesPackToWhatsApp(
+        priorityMeme: RealInternetMeme? = null,
+        onReady: () -> Unit = {}
+    ) {
+        if (_isExportingLivePack.value) return
+        viewModelScope.launch {
+            _isExportingLivePack.value = true
+            try {
+                val packId = "pack_internet_real_memes"
+                val existingPack = allPacks.value.firstOrNull { it.pack.id == packId }
+                val existingVoiceTitles = existingPack?.stickers
+                    ?.map { it.voiceText.trim().lowercase() }
+                    ?.toMutableSet()
+                    ?: mutableSetOf()
+                var currentCount = existingPack?.publishedStickers?.size ?: 0
+
+                val candidates = buildList {
+                    if (priorityMeme != null) add(priorityMeme)
+                    addAll(realInternetMemes.value)
+                }.distinctBy { it.imageUrl }
+
+                if (candidates.isEmpty() && currentCount < 3) {
+                    _snackbarMessage.value = "Loading live memes first — please tap Refresh and try again."
+                    return@launch
+                }
+
+                // Ensure priorityMeme is always added if not already present, and top up pack to at least 3 stickers (up to 6 fresh)
+                val targetMin = maxOf(3, if (priorityMeme != null) currentCount + 1 else 3)
+                var addedNow = 0
+                for (meme in candidates) {
+                    val isPriority = priorityMeme != null && meme.imageUrl == priorityMeme.imageUrl
+                    if (currentCount >= targetMin && !isPriority) break
+                    if (addedNow >= 6) break
+
+                    val key = meme.title.trim().lowercase()
+                    if (key in existingVoiceTitles && !isPriority) continue
+
+                    val bmp = realMemeApi.downloadMemeBitmap(meme.imageUrl) ?: continue
+                    try {
+                        repository.saveRealInternetMemeAsSticker(meme, bmp)
+                        existingVoiceTitles.add(key)
+                        currentCount++
+                        addedNow++
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+
+                val readyPack = repository.downloadPackOffline(packId)
+                refreshOfflineStorageSize()
+
+                if (readyPack == null || readyPack.publishedStickers.size < 3) {
+                    _snackbarMessage.value = "Could not download 3 online memes right now. Check internet connection."
+                    return@launch
+                }
+
+                onReady()
+                launchPreparedWhatsAppExport(readyPack)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed 1-click Live Memes WhatsApp export", e)
+                _snackbarMessage.value = "Could not prepare online sticker pack: ${e.localizedMessage ?: "Try again"}"
+            } finally {
+                _isExportingLivePack.value = false
+            }
+        }
+    }
+
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
         searchInterestSignalJob?.cancel()
@@ -868,37 +957,93 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun addPackToWhatsApp(pack: PackWithStickers) {
         trackPackInterest(pack, InterestSignalType.WHATSAPP_EXPORT)
         viewModelScope.launch {
-            val readyPack = if (!pack.pack.isDownloadedOffline) {
-                repository.downloadPackOffline(pack.pack.id) ?: pack
-            } else {
-                pack
+            // Always verify all 512x512 WebP stickers & 96x96 tray_icon.png exist on disk before launching WhatsApp
+            val readyPack = repository.downloadPackOffline(pack.pack.id) ?: pack
+
+            // If user tapped Add to WhatsApp on Live Internet Memes with <3 saved stickers, auto-top-up from online feed!
+            if (readyPack.pack.id == "pack_internet_real_memes" &&
+                readyPack.publishedStickers.size < 3 &&
+                realInternetMemes.value.isNotEmpty()
+            ) {
+                addLiveMemesPackToWhatsApp()
+                return@launch
             }
 
-            when (val result = WhatsAppExporter.exportPackToWhatsApp(appContext, readyPack)) {
-                is WhatsAppExportResult.Launched -> {
-                    repository.markAddedToWhatsApp(readyPack.pack.id)
-                    preferences.incrementWhatsAppExports()
-                    _snackbarMessage.value = "Opening WhatsApp to add '${readyPack.pack.name}'!"
+            launchPreparedWhatsAppExport(readyPack)
+            refreshOfflineStorageSize()
+        }
+    }
+
+    private fun launchPreparedWhatsAppExport(readyPack: PackWithStickers) {
+        when (val prepared = WhatsAppExporter.preparePackExport(appContext, readyPack)) {
+            is WhatsAppPreparedExport.Ready -> {
+                _pendingWhatsAppExport.value = PendingWhatsAppExport(
+                    pack = readyPack,
+                    intent = prepared.intent
+                )
+            }
+            is WhatsAppPreparedExport.NeedMoreStickers -> {
+                val needed = 3 - prepared.currentCount
+                _snackbarMessage.value =
+                    "WhatsApp requires at least 3 stickers per pack. Add $needed more sticker(s) first!"
+            }
+            is WhatsAppPreparedExport.WhatsAppNotInstalled -> {
+                val shared = WhatsAppExporter.sharePackPreviewFallback(appContext, readyPack)
+                _snackbarMessage.value = if (shared) {
+                    "WhatsApp not detected on this device — opened Share Sheet instead!"
+                } else {
+                    "Install WhatsApp to import '${readyPack.pack.name}' directly in 1 click."
                 }
-                is WhatsAppExportResult.NeedMoreStickers -> {
-                    val needed = 3 - result.currentCount
+            }
+        }
+    }
+
+    fun copyPackOnlineLink(pack: PackWithStickers) {
+        val url = WhatsAppExporter.copyPackOnlineLink(appContext, pack)
+        _snackbarMessage.value = "Online pack link copied: $url"
+    }
+
+    fun sharePackOnlineLink(pack: PackWithStickers) {
+        val opened = WhatsAppExporter.sharePackOnlineLink(appContext, pack)
+        if (!opened) {
+            copyPackOnlineLink(pack)
+        }
+    }
+
+    fun consumePendingWhatsAppExport() {
+        _pendingWhatsAppExport.value = null
+    }
+
+    fun onWhatsAppExportResult(pack: PackWithStickers, resultCode: Int, validationError: String?) {
+        viewModelScope.launch {
+            when (resultCode) {
+                Activity.RESULT_OK -> {
+                    repository.markAddedToWhatsApp(pack.pack.id)
+                    preferences.incrementWhatsAppExports()
                     _snackbarMessage.value =
-                        "WhatsApp requires at least 3 stickers per pack. Add $needed more sticker(s) first!"
+                        "Added '${pack.pack.name}' to WhatsApp! Open any chat → Stickers."
                 }
-                is WhatsAppExportResult.WhatsAppNotInstalled -> {
-                    repository.markAddedToWhatsApp(readyPack.pack.id)
-                    preferences.incrementWhatsAppExports()
-                    _snackbarMessage.value = if (result.fallbackShared) {
-                        "WhatsApp not detected — opened Share Sheet instead!"
+                else -> {
+                    if (!validationError.isNullOrBlank()) {
+                        Log.e(TAG, "WhatsApp validation error for ${pack.pack.id}: $validationError")
+                        _snackbarMessage.value = "WhatsApp could not add pack: $validationError"
                     } else {
-                        "Install WhatsApp to import '${readyPack.pack.name}' directly in 1 click."
+                        _snackbarMessage.value = "WhatsApp sticker import closed for '${pack.pack.name}'."
                     }
-                }
-                is WhatsAppExportResult.Failed -> {
-                    _snackbarMessage.value = result.message
                 }
             }
             refreshOfflineStorageSize()
+        }
+    }
+
+    fun onWhatsAppExportLaunchFailed(pack: PackWithStickers) {
+        viewModelScope.launch {
+            val shared = WhatsAppExporter.sharePackPreviewFallback(appContext, pack)
+            _snackbarMessage.value = if (shared) {
+                "WhatsApp app did not respond — opened Share Sheet instead!"
+            } else {
+                "Could not launch WhatsApp. Please make sure WhatsApp is installed & updated."
+            }
         }
     }
 

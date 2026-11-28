@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Button
@@ -136,6 +137,9 @@ fun DiscoverScreen(
     onToggleFavorite: (StickerEntity, String) -> Unit,
     onNavigateToStudio: () -> Unit,
     onNavigateToTrends: () -> Unit,
+    isExportingLivePack: Boolean = false,
+    onAddLiveMemesPackToWhatsApp: (RealInternetMeme?) -> Unit = {},
+    onCopyPackLink: (PackWithStickers) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val carouselItems = remember(activeBanners) {
@@ -234,7 +238,9 @@ fun DiscoverScreen(
                         memes = realInternetMemes,
                         isLoading = isLoadingRealMemes,
                         savingMemeId = savingMemeId,
+                        isExportingPack = isExportingLivePack,
                         onRefresh = onRefreshRealMemes,
+                        onAddPackToWhatsApp = onAddLiveMemesPackToWhatsApp,
                         onPreviewMeme = onPreviewRealMeme,
                         onPreviewAudio = onPreviewRealMemeAudio,
                         onSaveAsSticker = onSaveRealMemeAsSticker
@@ -601,7 +607,8 @@ fun DiscoverScreen(
                         onDownloadOffline = { onDownloadOffline(packWithStickers.pack.id) },
                         onStickerTap = onStickerTap,
                         favoriteStickerIds = favoriteStickerIds,
-                        onToggleFavorite = onToggleFavorite
+                        onToggleFavorite = onToggleFavorite,
+                        onCopyPackLink = { onCopyPackLink(packWithStickers) }
                     )
                 }
             }
@@ -647,6 +654,7 @@ private fun PickedForYouSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -681,6 +689,7 @@ private fun PickedForYouSection(
                         )
                     }
                 }
+                Spacer(modifier = Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = ElevatedCarbon,
@@ -700,7 +709,9 @@ private fun PickedForYouSection(
                         Text(
                             text = "Smart Feed",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = CyberGold
+                            color = CyberGold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -891,7 +902,9 @@ private fun LiveRealInternetMemesSection(
     memes: List<RealInternetMeme>,
     isLoading: Boolean,
     savingMemeId: String?,
+    isExportingPack: Boolean,
     onRefresh: () -> Unit,
+    onAddPackToWhatsApp: (RealInternetMeme?) -> Unit,
     onPreviewMeme: (RealInternetMeme) -> Unit,
     onPreviewAudio: (RealInternetMeme) -> Unit,
     onSaveAsSticker: (RealInternetMeme) -> Unit
@@ -904,6 +917,7 @@ private fun LiveRealInternetMemesSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
+                modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -917,31 +931,76 @@ private fun LiveRealInternetMemesSection(
                     Text(
                         text = "Live Real Internet Memes",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Tap meme to preview full-size • Speaker for SFX • 1-tap Save",
+                        text = "Preview online or add directly to WhatsApp in 1 click",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            IconButton(
-                onClick = onRefresh,
-                modifier = Modifier.testTag("refresh_real_memes_btn")
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = ElectricCyan
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Refresh real internet memes",
-                        tint = ElectricCyan
-                    )
+                if (memes.isNotEmpty()) {
+                    Button(
+                        onClick = { onAddPackToWhatsApp(null) },
+                        enabled = !isExportingPack && savingMemeId == null,
+                        modifier = Modifier
+                            .height(36.dp)
+                            .testTag("live_memes_add_wa_pack_btn"),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = WhatsAppEmerald,
+                            contentColor = Color(0xFF04210F)
+                        )
+                    ) {
+                        if (isExportingPack) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = Color(0xFF04210F)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Send,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Add to WA",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.testTag("refresh_real_memes_btn")
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = ElectricCyan
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh real internet memes",
+                            tint = ElectricCyan
+                        )
+                    }
                 }
             }
         }
@@ -1047,11 +1106,12 @@ private fun LiveRealInternetMemesSection(
                             )
 
                             Button(
-                                onClick = { onSaveAsSticker(meme) },
-                                enabled = savingMemeId == null,
+                                onClick = { onAddPackToWhatsApp(meme) },
+                                enabled = !isExportingPack && savingMemeId == null,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(36.dp),
+                                    .height(38.dp)
+                                    .testTag("real_meme_add_wa_btn_${meme.id}"),
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                 colors = ButtonDefaults.buttonColors(
@@ -1059,7 +1119,7 @@ private fun LiveRealInternetMemesSection(
                                     contentColor = Color(0xFF04210F)
                                 )
                             ) {
-                                if (isSaving) {
+                                if (isSaving || isExportingPack) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(14.dp),
                                         strokeWidth = 2.dp,
@@ -1067,12 +1127,17 @@ private fun LiveRealInternetMemesSection(
                                     )
                                 } else {
                                     Icon(
-                                        imageVector = Icons.Default.AddCircleOutline,
+                                        imageVector = Icons.Default.Send,
                                         contentDescription = null,
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Make Sticker", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                    Text(
+                                        text = "Add to WhatsApp",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
                         }

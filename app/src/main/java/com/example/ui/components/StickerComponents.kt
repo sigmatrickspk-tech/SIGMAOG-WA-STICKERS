@@ -13,6 +13,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -266,7 +269,8 @@ fun StickerPackCard(
     onStickerTap: (StickerEntity) -> Unit,
     modifier: Modifier = Modifier,
     favoriteStickerIds: Set<String> = emptySet(),
-    onToggleFavorite: ((StickerEntity, String) -> Unit)? = null
+    onToggleFavorite: ((StickerEntity, String) -> Unit)? = null,
+    onCopyPackLink: (() -> Unit)? = null
 ) {
     val pack = packWithStickers.pack
     val previewStickers = remember(packWithStickers) { packWithStickers.orderedStickers.take(4) }
@@ -354,6 +358,7 @@ fun StickerPackCard(
             }
 
             Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -487,6 +492,25 @@ fun StickerPackCard(
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
+
+                if (onCopyPackLink != null) {
+                    OutlinedButton(
+                        onClick = onCopyPackLink,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("copy_link_btn_${pack.id}"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.55f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberGold),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Link,
+                            contentDescription = "Copy online WhatsApp sticker pack link",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -516,7 +540,9 @@ fun FeatureBadge(
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = color
+                color = color,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
