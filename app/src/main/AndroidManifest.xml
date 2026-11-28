@@ -42,6 +42,10 @@
                 <data
                     android:scheme="https"
                     android:host="sigmaog-wa-stickers.vercel.app" />
+                <data
+                    android:scheme="https"
+                    android:host="sigmatrickspk-tech.github.io"
+                    android:pathPrefix="/SIGMAOG-WA-STICKERS" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -53,6 +57,21 @@
                 <data
                     android:scheme="sigmaog"
                     android:host="reset-password" />
+            </intent-filter>
+            <!-- Open downloaded .wastickers packs from website/Downloads and add directly to WhatsApp -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:pathPattern=".*\\.wastickers" />
+                <data android:pathPattern=".*\\..*\\.wastickers" />
+                <data android:pathPattern=".*\\..*\\..*\\.wastickers" />
             </intent-filter>
         </activity>
 

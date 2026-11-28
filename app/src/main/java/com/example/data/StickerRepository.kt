@@ -16,6 +16,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+import java.util.zip.ZipInputStream
 
 class StickerRepository(private val context: Context) {
 
@@ -39,8 +40,8 @@ class StickerRepository(private val context: Context) {
         // Generate real offline WAV meme sound effects once
         soundboard.ensureAllSoundEffects()
 
+        val seedData = SeedPacksCatalog.buildSeedPacks()
         if (dao.getPackCount() == 0) {
-            val seedData = SeedPacksCatalog.buildSeedPacks()
             for ((pack, stickers) in seedData) {
                 dao.insertPack(pack)
                 val renderedStickers = stickers.map { sticker ->
@@ -61,6 +62,28 @@ class StickerRepository(private val context: Context) {
                 dao.markPackDownloaded(pack.id, preOffline, trayFile.absolutePath)
             }
         } else {
+            // Ensure every core website/app seed pack exists even on upgraded installs
+            val existingIds = dao.getAllPacksSync().map { it.pack.id }.toSet()
+            for ((pack, stickers) in seedData) {
+                if (pack.id !in existingIds) {
+                    dao.insertPack(pack)
+                    val renderedStickers = stickers.map { sticker ->
+                        val file = renderer.renderMemeStickerToWebP(
+                            sticker = sticker,
+                            isVoiced = pack.isVoiced,
+                            isAnimated = pack.isAnimated
+                        )
+                        sticker.copy(imagePath = file.absolutePath)
+                    }
+                    dao.insertStickers(renderedStickers)
+                    val trayFile = renderer.generateTrayIcon(
+                        packId = pack.id,
+                        sourceFile = renderedStickers.firstOrNull()?.imagePath?.let { File(it) },
+                        fallbackDrawableName = pack.coverDrawableName
+                    )
+                    dao.markPackDownloaded(pack.id, true, trayFile.absolutePath)
+                }
+            }
             // Self-heal missing files AND stamp "made by SIGMAOG1" onto all existing stickers once when requested
             val existingPacks = dao.getAllPacksSync()
             for (packWithStickers in existingPacks) {
@@ -1080,6 +1103,187 @@ class StickerRepository(private val context: Context) {
         )
         dao.markPackDownloaded(packId, true, trayFile.absolutePath)
         savedStickers.size
+    }
+
+    suspend fun getPackByIdNow(packId: String): PackWithStickers? = withContext(Dispatchers.IO) {
+        val trimmed = packId.trim()
+        if (trimmed.isBlank()) return@withContext null
+        dao.getPackByIdSync(trimmed)
+            ?: dao.getAllPacksSync().firstOrNull { it.pack.id.equals(trimmed, ignoreCase = true) }
+    }
+
+    /**
+     * Imports a real .wastickers ZIP archive (for example downloaded from the SigmaOG companion website)
+     * into Room + 512x512 WhatsApp WebP disk storage so WhatsApp can immediately add the pack via ContentProvider.
+     */
+    suspend fun importWastickersArchive(uri: Uri): PackWithStickers? = withContext(Dispatchers.IO) {
+        val rawTitle: String
+        val rawAuthor: String
+        val rawPackId: String
+        var trayBytes: ByteArray? = null
+        val imageEntries = mutableListOf<Pair<String, ByteArray>>()
+
+        val titleBuf = StringBuilder()
+        val authorBuf = StringBuilder()
+        val packIdBuf = StringBuilder()
+
+        val opened = runCatching {
+            appContext.contentResolver.openInputStream(uri)?.use { input ->
+                ZipInputStream(input).use { zis ->
+                    var count = 0
+                    while (count < 45) {
+                        val entry = zis.nextEntry ?: break
+                        count++
+                        if (entry.isDirectory) {
+                            zis.closeEntry()
+                            continue
+                        }
+                        // Strip path traversal segments safely
+                        val safeName = entry.name.substringAfterLast('/').substringAfterLast('\\').trim()
+                        if (safeName.isBlank() || safeName.startsWith(".")) {
+                            zis.closeEntry()
+                            continue
+                        }
+
+                        // Guard against oversized entries (max 4MB per entry)
+                        val baos = ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val read = zis.read(buf)
+                            if (read <= 0) break
+                            total += read
+                            if (total > 4 * 1024 * 1024) break
+                            baos.write(buf, 0, read)
+                        }
+                        zis.closeEntry()
+                        if (total > 4 * 1024 * 1024 || baos.size() == 0) continue
+
+                        val bytes = baos.toByteArray()
+                        val lower = safeName.lowercase()
+                        when {
+                            lower == "title.txt" -> titleBuf.append(bytes.toString(Charsets.UTF_8).trim())
+                            lower == "author.txt" -> authorBuf.append(bytes.toString(Charsets.UTF_8).trim())
+                            lower == "pack_id.txt" -> packIdBuf.append(bytes.toString(Charsets.UTF_8).trim())
+                            lower == "tray.png" || lower == "tray_icon.png" || lower.startsWith("tray.") -> {
+                                trayBytes = bytes
+                            }
+                            lower.endsWith(".webp") || lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> {
+                                if (imageEntries.size < 30) {
+                                    imageEntries += safeName to bytes
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }.isSuccess
+
+        if (!opened) return@withContext null
+
+        rawPackId = packIdBuf.toString().trim().replace(Regex("[^a-zA-Z0-9_-]"), "").take(64)
+        // If this .wastickers came from one of our built-in synced packs, open that exact pack directly!
+        if (rawPackId.isNotBlank()) {
+            val existingSynced = getPackByIdNow(rawPackId)
+            if (existingSynced != null && existingSynced.publishedStickers.size >= 3) {
+                return@withContext downloadPackOffline(existingSynced.pack.id) ?: existingSynced
+            }
+        }
+
+        if (imageEntries.size < 3) return@withContext null
+
+        rawTitle = titleBuf.toString().trim().ifBlank { "SigmaOG Web Sticker Pack" }.take(64)
+        rawAuthor = authorBuf.toString().trim().ifBlank { AvatarStickerEngine.PACK_PUBLISHER_BRAND }.take(80)
+        val packId = rawPackId.ifBlank {
+            val slug = rawTitle.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(28)
+            "pack_web_${slug.ifBlank { UUID.randomUUID().toString().take(8) }}"
+        }
+
+        val existing = dao.getPackByIdSync(packId)
+        val nextVer = ((existing?.pack?.imageDataVersion?.toIntOrNull() ?: 0) + 1).toString()
+
+        val sortedImages = imageEntries.sortedBy { (name, _) ->
+            name.substringBeforeLast('.').toIntOrNull() ?: Int.MAX_VALUE
+        }
+
+        val savedStickers = mutableListOf<StickerEntity>()
+        sortedImages.forEachIndexed { idx, (_, bytes) ->
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@forEachIndexed
+            val scaled = if (decoded.width == StickerAssetRenderer.STICKER_SIZE &&
+                decoded.height == StickerAssetRenderer.STICKER_SIZE
+            ) {
+                decoded
+            } else {
+                Bitmap.createScaledBitmap(
+                    decoded,
+                    StickerAssetRenderer.STICKER_SIZE,
+                    StickerAssetRenderer.STICKER_SIZE,
+                    true
+                ).also { if (it !== decoded) decoded.recycle() }
+            }
+            val fileName = "web_${idx + 1}.webp"
+            val outFile = renderer.getStickerFile(packId, fileName)
+            renderer.writeWhatsAppWebP(scaled, outFile)
+            scaled.recycle()
+
+            if (outFile.exists() && outFile.length() > 0L) {
+                savedStickers += StickerEntity(
+                    id = "${packId}_${idx + 1}",
+                    packId = packId,
+                    fileName = fileName,
+                    imagePath = outFile.absolutePath,
+                    captionTop = "$rawTitle #${idx + 1}",
+                    captionBottom = "SigmaOG Web Import",
+                    voiceText = rawTitle,
+                    soundEffectKey = MemeSoundEffect.VINE_BOOM.key,
+                    emojis = "🔥,😂",
+                    animationStyle = StickerAnimationStyle.BOUNCE.name,
+                    accentColorHex = "#25D366",
+                    isPublished = true,
+                    orderIndex = idx
+                )
+            }
+        }
+
+        if (savedStickers.size < 3) return@withContext null
+
+        val traySourceFile = trayBytes?.let { tb ->
+            runCatching {
+                val tmp = File(appContext.cacheDir, "tray_import_${packId}.png")
+                FileOutputStream(tmp).use { it.write(tb) }
+                tmp
+            }.getOrNull()
+        } ?: savedStickers.firstOrNull()?.imagePath?.let(::File)
+
+        val trayFile = renderer.generateTrayIcon(
+            packId = packId,
+            sourceFile = traySourceFile,
+            fallbackDrawableName = ""
+        )
+
+        dao.insertPack(
+            StickerPackEntity(
+                id = packId,
+                name = rawTitle,
+                publisher = rawAuthor,
+                category = "Web Import",
+                description = "Imported directly from SigmaOG WA Stickers website (.wastickers pack).",
+                isAnimated = false,
+                isVoiced = false,
+                isTrending = false,
+                trendSource = "Website Import",
+                trendHeatScore = 90,
+                isDownloadedOffline = true,
+                isUserCreated = true,
+                isPublished = true,
+                trayIconPath = trayFile.absolutePath,
+                imageDataVersion = nextVer,
+                createdAt = System.currentTimeMillis()
+            )
+        )
+        dao.insertStickers(savedStickers)
+        dao.markPackDownloaded(packId, true, trayFile.absolutePath)
+        dao.getPackByIdSync(packId)
     }
 
     suspend fun calculateOfflineBytes(): Long = withContext(Dispatchers.IO) {

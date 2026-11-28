@@ -1973,14 +1973,14 @@
         actionBtn.textContent = "Add Again to WhatsApp";
         actionBtn.addEventListener("click", () => {
           openPackPreviewModal(pack);
-          exportWebPackToWhatsApp(pack, "file", document.getElementById("packModalAddBtn"));
+          exportWebPackToWhatsApp(pack, "whatsapp");
         });
       } else {
         actionBtn.className = "btn btn-whatsapp btn-sm pack-primary-btn";
         actionBtn.textContent = "Add to WhatsApp";
         actionBtn.addEventListener("click", () => {
           openPackPreviewModal(pack);
-          exportWebPackToWhatsApp(pack, "file", document.getElementById("packModalAddBtn"));
+          exportWebPackToWhatsApp(pack, "whatsapp");
         });
       }
 
@@ -2004,7 +2004,7 @@
     if (label && statusText) label.textContent = statusText;
   }
 
-  function openPackPreviewModal(pack) {
+  function openPackPreviewModal(pack, showInstallAlert) {
     currentModalPack = pack;
     const isAdded = isPackAddedOnWeb(pack.id);
     const isLocked = isPackLockedByWebLimit(pack.id);
@@ -2015,8 +2015,10 @@
     const descEl = document.getElementById("packModalDesc");
     const gridEl = document.getElementById("packModalStickerGrid");
     const progressBox = document.getElementById("packProgressBox");
+    const installAlert = document.getElementById("packModalInstallAlert");
     const addBtn = document.getElementById("packModalAddBtn");
     const addBtnLabel = document.getElementById("packModalAddBtnLabel");
+    const openAppBtn = document.getElementById("packModalOpenAppBtn");
     const dlFileBtn = document.getElementById("packModalDownloadFileBtn");
     const footnote = document.getElementById("packModalFootnote");
 
@@ -2037,6 +2039,13 @@
     if (pubEl) pubEl.textContent = pack.publisher;
     if (descEl) descEl.textContent = pack.description;
     if (progressBox) progressBox.classList.add("hidden");
+    if (installAlert) {
+      if (showInstallAlert) {
+        installAlert.classList.remove("hidden");
+      } else {
+        installAlert.classList.add("hidden");
+      }
+    }
 
     if (addBtn && addBtnLabel) {
       addBtn.disabled = false;
@@ -2050,28 +2059,33 @@
           : "Add Pack to WhatsApp (Unlimited Pro)";
       } else if (isAdded) {
         addBtn.className = "btn btn-whatsapp btn-lg btn-full";
-        addBtnLabel.textContent = "Re-Export Pack to WhatsApp";
+        addBtnLabel.textContent = "Add Pack Again to WhatsApp";
       } else {
         addBtn.className = "btn btn-whatsapp btn-lg btn-full";
-        addBtnLabel.textContent = "Add Pack to WhatsApp (1 Free Web Pack)";
+        addBtnLabel.textContent = "Add Pack to WhatsApp (Direct)";
       }
+    }
+
+    if (openAppBtn) {
+      openAppBtn.disabled = false;
+      openAppBtn.textContent = isLocked ? "Unlock with Promo / APK" : "Open Exact Pack in App";
     }
 
     if (dlFileBtn) {
       dlFileBtn.disabled = false;
-      dlFileBtn.textContent = isLocked ? "Unlock with Promo / APK" : "Open in SigmaOG App";
+      dlFileBtn.textContent = isLocked ? "Unlock Pack File" : "Download .wastickers";
     }
 
     if (footnote) {
       if (isPromoUnlocked) {
         footnote.textContent =
-          "SIGMAOGPRO unlocked: unlimited direct WhatsApp .wastickers pack exports enabled right from the website!";
+          "SIGMAOGPRO unlocked: tapping Add Pack to WhatsApp opens this exact pack in SigmaOG App and adds it directly to WhatsApp (or tap Download .wastickers to open offline).";
       } else if (isLocked) {
         footnote.textContent =
-          "You already used your 1 free web pack. Enter a promo code or download the Android APK to unlock unlimited packs.";
+          "You already used your 1 free web pack. Enter promo code or download the Android APK to unlock unlimited packs.";
       } else {
         footnote.textContent =
-          "Downloads a real WhatsApp .wastickers pack (zero image-sharing sheet) or opens SigmaOG App for instant 1-tap WhatsApp pack import.";
+          "On Android, Add Pack to WhatsApp opens this exact pack in SigmaOG App and pops WhatsApp's real Add Sticker Pack dialog immediately!";
       }
     }
 
@@ -2503,46 +2517,85 @@
     setTimeout(() => URL.revokeObjectURL(url), 2500);
   }
 
-  function buildSigmaOgAppDeepLink(packId) {
+  function buildSigmaOgAppDeepLink(packId, action) {
     const cleanId = String(packId || "pack_daily_greetings_chat").replace(/[^a-zA-Z0-9_-]/g, "");
+    const cleanAction = action === "view" ? "view" : "add";
+    const promoFlag = isPromoUnlocked ? "1" : "0";
+    const fallbackUrl =
+      window.location.origin +
+      window.location.pathname +
+      "?pack=" +
+      encodeURIComponent(cleanId) +
+      "&install_app=1";
     const isAndroid = /android/i.test(navigator.userAgent || "");
     if (isAndroid) {
       return (
         "intent://pack/" +
         encodeURIComponent(cleanId) +
-        "?action=add#Intent;scheme=sigmaog;package=" +
+        "?pack=" +
+        encodeURIComponent(cleanId) +
+        "&action=" +
+        cleanAction +
+        "&promo=" +
+        promoFlag +
+        "#Intent;scheme=sigmaog;package=" +
         ANDROID_APP_PACKAGE +
         ";S.browser_fallback_url=" +
-        encodeURIComponent(DIRECT_APK_URL) +
+        encodeURIComponent(fallbackUrl) +
         ";end"
       );
     }
-    return "sigmaog://pack/" + encodeURIComponent(cleanId) + "?action=add";
+    return (
+      "sigmaog://pack/" +
+      encodeURIComponent(cleanId) +
+      "?pack=" +
+      encodeURIComponent(cleanId) +
+      "&action=" +
+      cleanAction +
+      "&promo=" +
+      promoFlag
+    );
   }
 
   async function exportWebPackToWhatsApp(pack, mode) {
     if (!pack || isExportingWebPack) return;
 
-    // Strictly enforce 1 Free Web Pack limit before exporting any second pack
+    // Strictly enforce 1 Free Web Pack limit before exporting any second pack (unless SIGMAOGPRO unlocked)
     if (isPackLockedByWebLimit(pack.id)) {
       openApkGateModal(pack);
       return;
     }
 
-    // Native 1-tap Android app bridge -> opens SigmaOG App and triggers real WhatsApp ENABLE_STICKER_PACK dialog
+    const isAndroid = /android/i.test(navigator.userAgent || "");
+
+    // Open exact pack inside SigmaOG App (view mode)
     if (mode === "app") {
-      markWebPackAdded(pack.id);
-      renderWebPacksGrid();
-      showToast("Opening '" + pack.name + "' in SigmaOG App to add directly to WhatsApp...");
-      window.location.href = buildSigmaOgAppDeepLink(pack.id);
+      showToast("Opening '" + pack.name + "' inside SigmaOG App...");
+      window.location.href = buildSigmaOgAppDeepLink(pack.id, "view");
       return;
     }
 
+    // Primary direct WhatsApp flow:
+    // On Android, WhatsApp ONLY accepts third-party sticker packs via an installed Android ContentProvider
+    // (ENABLE_STICKER_PACK intent). So we immediately deep-link into SigmaOG App on THIS EXACT pack
+    // with action=add, which opens the exact pack and launches WhatsApp's real "Add to WhatsApp" dialog!
+    if (mode === "whatsapp" && isAndroid) {
+      markWebPackAdded(pack.id);
+      playMemeSfx("vine_boom");
+      renderWebPacksGrid();
+      showToast("Opening '" + pack.name + "' in SigmaOG App \u2192 Adding directly to WhatsApp!");
+      window.location.href = buildSigmaOgAppDeepLink(pack.id, "add");
+      return;
+    }
+
+    // File download mode (or Desktop/iOS fallback): build real .wastickers archive with pack_id.txt embedded
     isExportingWebPack = true;
     const addBtn = document.getElementById("packModalAddBtn");
     const addBtnLabel = document.getElementById("packModalAddBtnLabel");
+    const openAppBtn = document.getElementById("packModalOpenAppBtn");
     const dlFileBtn = document.getElementById("packModalDownloadFileBtn");
     if (addBtn) addBtn.disabled = true;
+    if (openAppBtn) openAppBtn.disabled = true;
     if (dlFileBtn) dlFileBtn.disabled = true;
     if (addBtnLabel) addBtnLabel.textContent = "Building WhatsApp Sticker Pack...";
 
@@ -2560,6 +2613,7 @@
 
       setPackProgress(92, "Building genuine .wastickers WhatsApp Pack...");
       const zipEntries = [
+        { name: "pack_id.txt", data: pack.id },
         { name: "title.txt", data: pack.name },
         { name: "author.txt", data: pack.publisher },
         { name: "tray.png", data: trayPngBytes }
@@ -2576,24 +2630,24 @@
       const wastickersFileName = "SigmaOG_" + safePackSlug + ".wastickers";
       const wastickersBlob = new Blob([zipBytes], { type: "application/octet-stream" });
 
-      setPackProgress(100, "WhatsApp Sticker Pack Ready! (Zero photo-sharing)");
-      // NEVER call navigator.share({ files }) — that sends photos to chat instead of adding a real sticker pack!
-      // Always deliver a real .wastickers WhatsApp Sticker Pack bundle (plus native app deep-link option).
+      setPackProgress(100, "WhatsApp Sticker Pack Ready! Open with SigmaOG App to add to WhatsApp.");
       triggerBlobFileDownload(wastickersBlob, wastickersFileName);
 
-      // Record added pack (and consume 1 free web pack credit if not unlocked via promo code)
       markWebPackAdded(pack.id);
       playMemeSfx("vine_boom");
       renderWebPacksGrid();
-      openPackPreviewModal(pack);
+      openPackPreviewModal(pack, !isAndroid);
       showToast(
-        "Saved '" + wastickersFileName + "' WhatsApp Sticker Pack! Open it (or install SigmaOG APK) to add in 1 tap."
+        isAndroid
+          ? "Saved '" + wastickersFileName + "'! Tap the downloaded file and choose SigmaOG App to add directly to WhatsApp."
+          : "Saved '" + wastickersFileName + "'! Open on Android with SigmaOG App to add directly to WhatsApp."
       );
     } catch (err) {
-      showToast("Could not build pack right now — download the SigmaOG Android APK for instant 1-tap Add to WhatsApp.");
+      showToast("Could not build pack right now — install SigmaOG Android APK for instant 1-tap Add to WhatsApp.");
     } finally {
       isExportingWebPack = false;
       if (addBtn) addBtn.disabled = false;
+      if (openAppBtn) openAppBtn.disabled = false;
       if (dlFileBtn) dlFileBtn.disabled = false;
       if (currentModalPack) {
         const isLocked = isPackLockedByWebLimit(currentModalPack.id);
@@ -2606,8 +2660,8 @@
                 ? "Add Pack Again to WhatsApp (Unlimited)"
                 : "Add Pack to WhatsApp (Unlimited Pro)"
               : isAdded
-                ? "Download Pack Again (.wastickers)"
-                : "Add Pack to WhatsApp (1 Free Web Pack)";
+                ? "Add Pack Again to WhatsApp"
+                : "Add Pack to WhatsApp (Direct)";
         }
       }
     }
@@ -2617,6 +2671,7 @@
     const packCloseBtn = document.getElementById("packModalCloseBtn");
     const packModal = document.getElementById("packPreviewModal");
     const packAddBtn = document.getElementById("packModalAddBtn");
+    const packOpenAppBtn = document.getElementById("packModalOpenAppBtn");
     const packDlBtn = document.getElementById("packModalDownloadFileBtn");
 
     if (packCloseBtn) packCloseBtn.addEventListener("click", closePackPreviewModal);
@@ -2628,13 +2683,19 @@
     if (packAddBtn) {
       packAddBtn.addEventListener("click", () => {
         if (!currentModalPack) return;
-        exportWebPackToWhatsApp(currentModalPack, "file");
+        exportWebPackToWhatsApp(currentModalPack, "whatsapp");
+      });
+    }
+    if (packOpenAppBtn) {
+      packOpenAppBtn.addEventListener("click", () => {
+        if (!currentModalPack) return;
+        exportWebPackToWhatsApp(currentModalPack, "app");
       });
     }
     if (packDlBtn) {
       packDlBtn.addEventListener("click", () => {
         if (!currentModalPack) return;
-        exportWebPackToWhatsApp(currentModalPack, "app");
+        exportWebPackToWhatsApp(currentModalPack, "file");
       });
     }
 
@@ -2703,6 +2764,7 @@
       }
 
       const packParam = (params.get("pack") || "").trim();
+      const installPrompt = params.get("install_app") === "1";
       if (!packParam) return;
 
       if (packParam === "pack_internet_real_memes") {
@@ -2716,8 +2778,12 @@
       if (matchedWebPack) {
         const packsSection = document.getElementById("packs");
         if (packsSection) packsSection.scrollIntoView({ behavior: "smooth" });
-        openPackPreviewModal(matchedWebPack);
-        showToast("Opened '" + matchedWebPack.name + "' WhatsApp pack!");
+        openPackPreviewModal(matchedWebPack, installPrompt);
+        showToast(
+          installPrompt
+            ? "Install SigmaOG Android APK below to add '" + matchedWebPack.name + "' directly into WhatsApp!"
+            : "Opened '" + matchedWebPack.name + "' WhatsApp pack!"
+        );
         return;
       }
 

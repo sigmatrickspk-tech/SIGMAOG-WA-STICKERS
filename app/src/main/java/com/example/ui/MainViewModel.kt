@@ -153,6 +153,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    private val _isInitialSeedingComplete = MutableStateFlow(false)
+    val isInitialSeedingComplete: StateFlow<Boolean> = _isInitialSeedingComplete.asStateFlow()
+
     private val _cloudBanners = MutableStateFlow<List<CloudAdBanner>>(emptyList())
 
     // Merge Firestore active banners (if any) with local active banners for instant offline + cloud sync
@@ -603,6 +606,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             delay(100L)
             val needsZeroOverlapMigration = preferences.getWatermarkVersionApplied() < 2
             repository.ensureSeeded(forceWatermarkRefresh = needsZeroOverlapMigration)
+            _isInitialSeedingComplete.value = true
             if (needsZeroOverlapMigration) {
                 preferences.setWatermarkVersionApplied(2)
             }
@@ -1301,6 +1305,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _snackbarMessage.value = "Offline save failed: ${e.localizedMessage ?: "Unknown error"}"
             } finally {
                 _downloadProgressMap.value = _downloadProgressMap.value - packId
+            }
+        }
+    }
+
+    suspend fun findPackByIdNow(packId: String): PackWithStickers? {
+        return repository.getPackByIdNow(packId)
+    }
+
+    fun importWastickersUriAndAddToWhatsApp(
+        uri: Uri,
+        onPackOpened: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _snackbarMessage.value = "Importing WhatsApp Sticker Pack (.wastickers)..."
+            val imported = repository.importWastickersArchive(uri)
+            if (imported != null) {
+                onPackOpened(imported.pack.id)
+                _snackbarMessage.value = "Adding '${imported.pack.name}' directly to WhatsApp..."
+                addPackToWhatsApp(imported)
+            } else {
+                _snackbarMessage.value = "Could not import .wastickers pack — please open a valid pack from SigmaOG website."
             }
         }
     }

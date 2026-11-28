@@ -607,10 +607,115 @@ object SeedPacksCatalog {
             )
         }
 
+        // 4. Broke Month-End & Sad Moye Pack (exact ID parity with website pack_sad_month_end)
+        val sadMonthPackId = "pack_sad_month_end"
+        val sadMonthPack = StickerPackEntity(
+            id = sadMonthPackId,
+            name = "Broke Month-End & Sad Moye",
+            publisher = AvatarStickerEngine.PACK_PUBLISHER_BRAND,
+            category = "Relatable Pain",
+            description = "Empty pockets, blue-ticked messages, and dramatic Sad Moye reactions when salary hasn't hit yet.",
+            isAnimated = false,
+            isVoiced = true,
+            isTrending = true,
+            trendSource = "Desi Relatable",
+            trendHeatScore = 95,
+            isDownloadedOffline = true,
+            coverDrawableName = DRAWABLE_PAISA_BARBAAD,
+            createdAt = now + 1800
+        )
+        val sadMonthStickers = listOf(
+            StickerEntity(
+                id = "${sadMonthPackId}_1",
+                packId = sadMonthPackId,
+                fileName = "month_1.webp",
+                captionTop = "PAISA BARBAAD",
+                captionBottom = "MONTH END VIBES",
+                voiceText = "Paisa barbaad, month end aa gaya bhai!",
+                soundEffectKey = MemeSoundEffect.SAD_VIOLIN_MOYE.key,
+                emojis = "💸,😭",
+                animationStyle = StickerAnimationStyle.GLITCH_SHAKE.name,
+                accentColorHex = "#EF4444",
+                bgDrawableName = DRAWABLE_PAISA_BARBAAD,
+                orderIndex = 0
+            ),
+            StickerEntity(
+                id = "${sadMonthPackId}_2",
+                packId = sadMonthPackId,
+                fileName = "month_2.webp",
+                captionTop = "SEEN & IGNORED",
+                captionBottom = "MOYE MOYE AGAIN",
+                voiceText = "Seen pe chhod diya, moye moye!",
+                soundEffectKey = MemeSoundEffect.SAD_VIOLIN_MOYE.key,
+                emojis = "🥺,💔",
+                animationStyle = StickerAnimationStyle.WOBBLE.name,
+                accentColorHex = "#00E5FF",
+                bgDrawableName = DRAWABLE_SAD_MOYE,
+                orderIndex = 1
+            ),
+            StickerEntity(
+                id = "${sadMonthPackId}_3",
+                packId = sadMonthPackId,
+                fileName = "month_3.webp",
+                captionTop = "UDHAAR CHAHIYE",
+                captionBottom = "KAL PAKKA WAPAS",
+                voiceText = "Bhai thoda udhaar de de, kal pakka wapas!",
+                soundEffectKey = MemeSoundEffect.BRUH_DROP.key,
+                emojis = "🙏,😅",
+                animationStyle = StickerAnimationStyle.BOUNCE.name,
+                accentColorHex = "#FFB300",
+                bgDrawableName = DRAWABLE_CHAI_UNCLE,
+                orderIndex = 2
+            ),
+            StickerEntity(
+                id = "${sadMonthPackId}_4",
+                packId = sadMonthPackId,
+                fileName = "month_4.webp",
+                captionTop = "FREE KHANA MILA",
+                captionBottom = "MOOD INSTANT HAPPY",
+                voiceText = "Free biryani mili, mood instant happy!",
+                soundEffectKey = MemeSoundEffect.VINE_BOOM.key,
+                emojis = "🍛,😍",
+                animationStyle = StickerAnimationStyle.PULSE.name,
+                accentColorHex = "#25D366",
+                bgDrawableName = DRAWABLE_BIRYANI_BOSS,
+                orderIndex = 3
+            ),
+            StickerEntity(
+                id = "${sadMonthPackId}_5",
+                packId = sadMonthPackId,
+                fileName = "month_5.webp",
+                captionTop = "ZERO BALANCE",
+                captionBottom = "SALARY KAB AAYEGI",
+                voiceText = "Account zero balance, salary kab aayegi!",
+                soundEffectKey = MemeSoundEffect.BRUH_DROP.key,
+                emojis = "😱,💳",
+                animationStyle = StickerAnimationStyle.GLITCH_SHAKE.name,
+                accentColorHex = "#FF3B8D",
+                bgDrawableName = DRAWABLE_SHOCKED_BRO,
+                orderIndex = 4
+            ),
+            StickerEntity(
+                id = "${sadMonthPackId}_6",
+                packId = sadMonthPackId,
+                fileName = "month_6.webp",
+                captionTop = "BILL KAUN DEGA",
+                captionBottom = "WALLET GHAR PE HAI",
+                voiceText = "Mera wallet ghar pe reh gaya bro!",
+                soundEffectKey = MemeSoundEffect.COMEDY_DRUM.key,
+                emojis = "😎,😂",
+                animationStyle = StickerAnimationStyle.SPIN_POP.name,
+                accentColorHex = "#FFB300",
+                bgDrawableName = DRAWABLE_SMUG_SIGMA,
+                orderIndex = 5
+            )
+        )
+
         return listOf(
             animPack to animStickers,
             greetPack to greetStickers,
-            emojiPack to emojiStickers
+            emojiPack to emojiStickers,
+            sadMonthPack to sadMonthStickers
         )
     }
 }

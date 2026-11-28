@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.content.ActivityNotFoundException
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -117,9 +118,13 @@ enum class AppDestination(
 fun SigmaOGApp(
     deepLinkPackId: String? = null,
     deepLinkAutoAdd: Boolean = false,
+    deepLinkNonce: Int = 0,
+    pendingWastickersUri: Uri? = null,
+    wastickersNonce: Int = 0,
     deepLinkResetEmail: String? = null,
     deepLinkResetCode: String? = null,
     onDeepLinkConsumed: () -> Unit = {},
+    onWastickersConsumed: () -> Unit = {},
     onResetLinkConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -173,7 +178,11 @@ fun SigmaOGApp(
                 viewModel = viewModel(key = "main_$activeUid"),
                 deepLinkPackId = deepLinkPackId,
                 deepLinkAutoAdd = deepLinkAutoAdd,
-                onDeepLinkConsumed = onDeepLinkConsumed
+                deepLinkNonce = deepLinkNonce,
+                pendingWastickersUri = pendingWastickersUri,
+                wastickersNonce = wastickersNonce,
+                onDeepLinkConsumed = onDeepLinkConsumed,
+                onWastickersConsumed = onWastickersConsumed
             )
         }
     }
@@ -186,7 +195,11 @@ private fun AuthenticatedSigmaOGApp(
     viewModel: MainViewModel,
     deepLinkPackId: String? = null,
     deepLinkAutoAdd: Boolean = false,
-    onDeepLinkConsumed: () -> Unit = {}
+    deepLinkNonce: Int = 0,
+    pendingWastickersUri: Uri? = null,
+    wastickersNonce: Int = 0,
+    onDeepLinkConsumed: () -> Unit = {},
+    onWastickersConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -204,6 +217,7 @@ private fun AuthenticatedSigmaOGApp(
     }
 
     val publishedPacks by viewModel.publishedPacks.collectAsStateWithLifecycle()
+    val isInitialSeedingComplete by viewModel.isInitialSeedingComplete.collectAsStateWithLifecycle()
     val filteredPacks by viewModel.filteredPacks.collectAsStateWithLifecycle()
     val filteredStickers by viewModel.filteredStickers.collectAsStateWithLifecycle()
     val recommendedForYouStickers by viewModel.recommendedForYouStickers.collectAsStateWithLifecycle()
@@ -293,26 +307,61 @@ private fun AuthenticatedSigmaOGApp(
         }
     }
 
-    LaunchedEffect(deepLinkPackId, deepLinkAutoAdd, publishedPacks) {
+    LaunchedEffect(deepLinkPackId, deepLinkAutoAdd, deepLinkNonce, publishedPacks, isInitialSeedingComplete) {
         val requestedId = deepLinkPackId?.trim().takeIf { !it.isNullOrBlank() } ?: return@LaunchedEffect
-        if (publishedPacks.isEmpty()) return@LaunchedEffect
-        val matched = publishedPacks.firstOrNull { it.pack.id.equals(requestedId, ignoreCase = true) }
-            ?: publishedPacks.firstOrNull { it.pack.id == "pack_daily_greetings_chat" }
-            ?: publishedPacks.firstOrNull { it.pack.id == "pack_real_desi_memes" }
-            ?: publishedPacks.firstOrNull()
-        if (matched != null) {
+        val exactMatch = publishedPacks.firstOrNull { it.pack.id.equals(requestedId, ignoreCase = true) }
+        if (exactMatch != null) {
             showHelpSupport = false
             showSettings = false
             showAdminPanel = false
-            openPackId = matched.pack.id
+            openPackId = exactMatch.pack.id
+            onDeepLinkConsumed()
             if (deepLinkAutoAdd) {
-                viewModel.showMessage("Adding '${matched.pack.name}' directly to WhatsApp...")
-                viewModel.addPackToWhatsApp(matched)
+                viewModel.showMessage("Adding '${exactMatch.pack.name}' directly to WhatsApp...")
+                viewModel.addPackToWhatsApp(exactMatch)
             } else {
-                viewModel.showMessage("Opened '${matched.pack.name}' — tap Add to WhatsApp!")
+                viewModel.showMessage("Opened '${exactMatch.pack.name}' — tap Add to WhatsApp!")
             }
+            return@LaunchedEffect
         }
-        onDeepLinkConsumed()
+
+        // Do NOT fall back to a different pack while initial seeding is still populating Room
+        if (!isInitialSeedingComplete) return@LaunchedEffect
+
+        // Initial seeding finished; verify directly against Room before concluding pack is missing
+        val dbExact = viewModel.findPackByIdNow(requestedId)
+        if (dbExact != null) {
+            showHelpSupport = false
+            showSettings = false
+            showAdminPanel = false
+            openPackId = dbExact.pack.id
+            onDeepLinkConsumed()
+            if (deepLinkAutoAdd) {
+                viewModel.showMessage("Adding '${dbExact.pack.name}' directly to WhatsApp...")
+                viewModel.addPackToWhatsApp(dbExact)
+            } else {
+                viewModel.showMessage("Opened '${dbExact.pack.name}' — tap Add to WhatsApp!")
+            }
+            return@LaunchedEffect
+        }
+
+        // Only if the requested ID truly does not exist after seeding completes
+        if (publishedPacks.isNotEmpty()) {
+            viewModel.showMessage("Pack '$requestedId' was not found on this device — browse all packs below.")
+            onDeepLinkConsumed()
+        }
+    }
+
+    LaunchedEffect(pendingWastickersUri, wastickersNonce, isInitialSeedingComplete) {
+        val uri = pendingWastickersUri ?: return@LaunchedEffect
+        if (!isInitialSeedingComplete) return@LaunchedEffect
+        onWastickersConsumed()
+        showHelpSupport = false
+        showSettings = false
+        showAdminPanel = false
+        viewModel.importWastickersUriAndAddToWhatsApp(uri) { openedId ->
+            openPackId = openedId
+        }
     }
 
     LaunchedEffect(snackbarMessage) {
