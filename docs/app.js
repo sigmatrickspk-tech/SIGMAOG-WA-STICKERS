@@ -247,24 +247,64 @@
     }, 2600);
   }
 
-  // Wire all Download APK buttons directly to the verified bundled signed APK (never 404)
+  // Wire all Download APK buttons directly to GitHub Releases CDN (with live asset check so users never hit 404)
   function setupApkDownloadLinks() {
-    const LOCAL_APK_PATH = "downloads/SigmaOG-WA-Stickers.apk";
+    const REPO = "sigmatrickspk-tech/SIGMAOG-WA-STICKERS";
+    const DIRECT_APK_URL = "https://github.com/" + REPO + "/releases/latest/download/SigmaOG-WA-Stickers.apk";
+    const RELEASES_PAGE_URL = "https://github.com/" + REPO + "/releases";
+    const ACTIONS_PAGE_URL = "https://github.com/" + REPO + "/actions/workflows/build-apk-release.yml";
     const mainBtn = document.getElementById("mainApkDownloadBtn");
     const headerBtn = document.getElementById("headerDownloadBtn");
     const heroBtn = document.getElementById("heroDownloadBtn");
     const caption = document.getElementById("apkLinkCaption");
+    const mirrorLink = document.getElementById("releasesMirrorLink");
 
-    [mainBtn, headerBtn, heroBtn].forEach((btn) => {
-      if (!btn) return;
-      btn.href = LOCAL_APK_PATH;
-      btn.setAttribute("download", "SigmaOG-WA-Stickers.apk");
-      btn.removeAttribute("target");
-    });
+    const buttons = [mainBtn, headerBtn, heroBtn].filter(Boolean);
+    const applyHref = (url, openInTab) => {
+      buttons.forEach((btn) => {
+        btn.href = url;
+        btn.removeAttribute("download");
+        if (openInTab) {
+          btn.target = "_blank";
+        } else {
+          btn.removeAttribute("target");
+        }
+        btn.rel = "noopener noreferrer";
+      });
+    };
 
-    if (caption) {
-      caption.textContent = "Verified signed Android APK (37.9 MB) • Instant 1-tap download";
-    }
+    applyHref(DIRECT_APK_URL, false);
+    if (mirrorLink) mirrorLink.href = RELEASES_PAGE_URL;
+
+    fetch("https://api.github.com/repos/" + REPO + "/releases/latest", {
+      headers: { Accept: "application/vnd.github+json" }
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((release) => {
+        const apkAsset = release && Array.isArray(release.assets)
+          ? release.assets.find((a) => typeof a.name === "string" && a.name.toLowerCase().endsWith(".apk"))
+          : null;
+
+        if (apkAsset && isSafeHttpsUrl(apkAsset.browser_download_url)) {
+          applyHref(apkAsset.browser_download_url, false);
+          const mb = typeof apkAsset.size === "number" ? (apkAsset.size / (1024 * 1024)).toFixed(1) : "38";
+          if (caption) {
+            caption.textContent = "Verified signed Android APK (" + mb + " MB) • Instant 1-tap download";
+          }
+        } else {
+          // If the GitHub Actions APK build hasn't finished publishing the first release yet,
+          // guide the user cleanly to the Actions / Releases page instead of a 404 page.
+          applyHref(ACTIONS_PAGE_URL, true);
+          if (caption) {
+            caption.textContent = "Latest APK is building on GitHub Actions — push latest commit or tap to check build status.";
+          }
+        }
+      })
+      .catch(() => {
+        if (caption) {
+          caption.textContent = "Direct GitHub Releases APK • Tap to download & install on Android";
+        }
+      });
   }
 
   // Auto-sliding carousel banner
