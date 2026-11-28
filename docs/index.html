@@ -33,6 +33,7 @@
       </a>
 
       <nav class="nav-links" aria-label="Primary Navigation">
+        <a href="#packs">Sticker Packs</a>
         <a href="#stickers">Stickers</a>
         <a href="#live-memes">Live Memes</a>
         <a href="#features">Features</a>
@@ -51,8 +52,8 @@
       <div class="carousel-card" id="promoCarousel">
         <div class="carousel-content">
           <span class="carousel-badge" id="carouselBadge">LIVE RELEASE</span>
-          <h2 class="carousel-title" id="carouselTitle">SigmaOG WA Stickers v1.0 for Android</h2>
-          <p class="carousel-subtitle" id="carouselSubtitle">Real meme packs, real WAV sound effects, AI Sticker Studio &amp; 1-click WhatsApp export.</p>
+          <h2 class="carousel-title" id="carouselTitle">SigmaOG WA Stickers OG1.1.2 for Android</h2>
+          <p class="carousel-subtitle" id="carouselSubtitle">SIGMA OG 1 emotion &amp; animated avatar packs, custom Face-to-Avatar maker, daily animated internet stickers &amp; original real meme audios.</p>
         </div>
         <div class="carousel-actions">
           <a id="carouselCta" href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk" download="SigmaOG-WA-Stickers.apk" class="btn btn-gold btn-sm" rel="noopener noreferrer">Get APK</a>
@@ -66,11 +67,11 @@
       <div class="hero-copy">
         <div class="hero-pill">
           <span class="pulse-dot"></span>
-          <span>Android App &amp; Interactive Sticker Preview</span>
+          <span id="heroVersionPillText">Version OG1.1.2 Live &bull; Interactive Sticker Preview</span>
         </div>
-        <h1>Desi &amp; Viral Memes With <span class="gradient-text">Real Audio SFX</span> For WhatsApp</h1>
+        <h1>Desi &amp; Viral Memes With <span class="gradient-text">Original Meme Audios</span> For WhatsApp</h1>
         <p class="hero-desc">
-          Build, preview, and export animated WhatsApp sticker packs in one tap. Packed with photorealistic meme stickers, live internet memes, Gemini AI Sticker Studio, and offline caching.
+          Build custom Face-to-Avatar packs, browse SIGMA OG 1 Emotions &amp; Actions, grab daily animated stickers from online stores, and export to WhatsApp in 1 click.
         </p>
 
         <div class="hero-cta-row">
@@ -80,7 +81,7 @@
             </svg>
             <span>Download Android APK</span>
           </a>
-          <a href="#stickers" class="btn btn-outline btn-lg">Explore Stickers</a>
+          <a href="#packs" class="btn btn-outline btn-lg">Try 1 Free Web Pack</a>
         </div>
 
         <div class="hero-stats">
@@ -143,12 +144,41 @@
       </div>
     </section>
 
+    <!-- WhatsApp Sticker Packs Section (6 Packs — 1 Free Web Add, APK for More) -->
+    <section id="packs" class="container packs-section">
+      <div class="section-header row-between">
+        <div>
+          <span class="section-kicker">6 CURATED PACKS &bull; MADE BY SIGMA OG 1</span>
+          <h2>Add a Sticker Pack to WhatsApp</h2>
+          <p>Browse 6 full WhatsApp sticker packs right here. Add any <strong>1 pack for real</strong> from the website — download the Android APK to unlock unlimited packs &amp; daily drops.</p>
+        </div>
+      </div>
+
+      <div id="webPackQuotaBar" class="pack-quota-bar" role="status" aria-live="polite">
+        <div class="pack-quota-left">
+          <span id="webPackQuotaPill" class="quota-pill quota-open">1 / 1 FREE WEB PACK AVAILABLE</span>
+          <span id="webPackQuotaText" class="pack-quota-text">Choose any 1 pack below to export directly to WhatsApp.</span>
+        </div>
+        <a
+          id="webPackQuotaApkBtn"
+          href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk"
+          download="SigmaOG-WA-Stickers.apk"
+          class="btn btn-gold btn-sm js-apk-download hidden"
+          rel="noopener noreferrer"
+        >
+          Unlock All Packs (APK)
+        </a>
+      </div>
+
+      <div id="webPacksGrid" class="packs-grid"></div>
+    </section>
+
     <!-- Interactive Sticker Explorer -->
     <section id="stickers" class="container explorer-section">
       <div class="section-header">
         <div>
           <span class="section-kicker">INTERACTIVE PREVIEW</span>
-          <h2>Browse &amp; Test Meme Stickers</h2>
+          <h2>Browse &amp; Test Individual Stickers</h2>
           <p>Tap any sticker to open the full-size preview, play real meme audio SFX, or test the Sigma Face download progress bar.</p>
         </div>
       </div>
@@ -312,6 +342,7 @@
         <span>Real Memes • Real SFX Audio • 1-Click WhatsApp Packs</span>
       </div>
       <div class="footer-links">
+        <a href="#packs">Sticker Packs</a>
         <a href="#stickers">Stickers</a>
         <a href="#live-memes">Live Memes</a>
         <a id="footerDownloadLink" href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk" download="SigmaOG-WA-Stickers.apk" class="js-apk-download" rel="noopener noreferrer">Download APK</a>
@@ -423,6 +454,132 @@
       </div>
     </div>
   </div>
+
+  <!-- Sticker Pack Preview & Export Modal -->
+  <div id="packPreviewModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="packModalTitle">
+    <div class="modal-card pack-modal-card">
+      <div class="modal-header">
+        <div>
+          <span id="packModalBadge" class="pack-modal-badge">FREE WEB PACK</span>
+          <h3 id="packModalTitle">Sticker Pack</h3>
+          <span id="packModalPublisher" class="modal-pack-sub">made by SIGMA OG 1 &bull; SigmaOG WA Stickers</span>
+        </div>
+        <button type="button" id="packModalCloseBtn" class="icon-circle-btn" aria-label="Close pack preview">&times;</button>
+      </div>
+
+      <p id="packModalDesc" class="pack-modal-desc"></p>
+
+      <div id="packModalStickerGrid" class="pack-modal-grid"></div>
+
+      <!-- Pack Export Progress Bar -->
+      <div id="packProgressBox" class="sigma-progress-box hidden">
+        <div class="sigma-progress-header">
+          <span id="packProgressLabel">Rendering 512&times;512 WhatsApp WebP stickers...</span>
+          <strong id="packProgressPct">0%</strong>
+        </div>
+        <div class="sigma-progress-track">
+          <div class="sigma-progress-fill" id="packProgressFill"></div>
+          <div class="sigma-face-thumb" id="packFaceThumb">
+            <img
+              src="assets/sigmaog_creator_avatar.jpg"
+              data-fallback="../app/src/main/res/drawable/sigmaog_creator_avatar.jpg"
+              alt="SIGMA OG 1 Progress"
+              class="js-asset-img"
+            />
+          </div>
+        </div>
+      </div>
+
+      <button type="button" id="packModalAddBtn" class="btn btn-whatsapp btn-lg btn-full">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0 0 12.04 2zm5.82 14.01c-.24.68-1.42 1.31-1.95 1.39-.5.07-1.13.1-1.82-.12-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.79-4.18-4.94-4.38-.14-.2-1.18-1.57-1.18-2.99 0-1.42.75-2.12 1.01-2.41.27-.29.58-.36.78-.36.19 0 .39 0 .56.01.18.01.42-.07.66.5.24.58.82 2.01.89 2.16.07.14.12.31.02.51-.1.19-.14.31-.29.48-.14.17-.3.38-.43.51-.14.14-.29.3-.13.59.17.29.74 1.22 1.59 1.98 1.09.97 2.01 1.27 2.3 1.42.29.14.46.12.63-.07.17-.19.72-.84.91-1.13.19-.29.39-.24.65-.14.27.1 1.69.8 1.98.94.29.14.48.22.55.34.07.12.07.7-.17 1.38z"/>
+        </svg>
+        <span id="packModalAddBtnLabel">Add Pack to WhatsApp (Free)</span>
+      </button>
+
+      <div class="modal-btn-row">
+        <button type="button" id="packModalDownloadFileBtn" class="btn btn-cyan-outline">Save .wastickers File</button>
+        <a id="packModalGetApkBtn" href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk" download="SigmaOG-WA-Stickers.apk" class="btn btn-gold js-apk-download" rel="noopener noreferrer">Get Full APK</a>
+      </div>
+      <p id="packModalFootnote" class="pack-modal-footnote">
+        Exports real 512&times;512 WebP stickers + .wastickers pack bundle straight to WhatsApp. Web includes 1 free pack; download the APK for unlimited packs.
+      </p>
+    </div>
+  </div>
+
+  <!-- APK Download Gate Modal (Shown after user already claimed their 1 free web pack) -->
+  <div id="apkGateModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="apkGateTitle">
+    <div class="modal-card apk-gate-card">
+      <div class="modal-header">
+        <div>
+          <span class="gate-lock-badge">&#128274; FREE WEB LIMIT REACHED (1 / 1 USED)</span>
+          <h3 id="apkGateTitle">Download APK to Unlock All Packs</h3>
+        </div>
+        <button type="button" id="apkGateCloseBtn" class="icon-circle-btn" aria-label="Close download gate">&times;</button>
+      </div>
+
+      <p id="apkGateMessage" class="apk-gate-desc">
+        You already added 1 free sticker pack to WhatsApp from the website. Install the <strong>SigmaOG WA Stickers</strong> Android APK to unlock unlimited packs!
+      </p>
+
+      <div class="apk-gate-perks">
+        <div class="gate-perk-item"><span>&#10003;</span> Add unlimited packs to WhatsApp in 1 click</div>
+        <div class="gate-perk-item"><span>&#10003;</span> Daily auto-added animated &amp; viral meme packs</div>
+        <div class="gate-perk-item"><span>&#10003;</span> Custom Face-to-Avatar pack maker with templates</div>
+        <div class="gate-perk-item"><span>&#10003;</span> Original real meme audios &amp; WhatsApp audio share</div>
+      </div>
+
+      <a
+        id="apkGateDownloadBtn"
+        href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk"
+        download="SigmaOG-WA-Stickers.apk"
+        class="btn btn-primary btn-lg btn-full js-apk-download"
+        rel="noopener noreferrer"
+      >
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <path d="M5 20h14v-2H5v2zm7-18v12.17l3.59-3.58L17 12l-5 5-5-5 1.41-1.41L11 14.17V2h1z"/>
+        </svg>
+        <span id="apkGateDownloadLabel">Download SigmaOG OG1.1.2 APK</span>
+      </a>
+      <button type="button" id="apkGateLaterBtn" class="btn btn-outline btn-full">Maybe Later</button>
+    </div>
+  </div>
+
+  <!-- Floating Live Update Notification (auto-pops on OG1.1.1, OG1.1.2, OG1.1.3...) -->
+  <aside id="floatingUpdateNotif" class="floating-update-notif hidden" role="region" aria-live="polite" aria-label="App update notification">
+    <div class="floating-update-header">
+      <div class="floating-update-badge-wrap">
+        <span class="pulse-dot"></span>
+        <span id="floatingUpdateBadge" class="floating-update-badge">NEW UPDATE &bull; OG1.1.2</span>
+      </div>
+      <button type="button" id="floatingUpdateCloseBtn" class="floating-update-close" aria-label="Dismiss update notification">&times;</button>
+    </div>
+    <h4 id="floatingUpdateTitle" class="floating-update-title">SigmaOG WA Stickers OG1.1.2 Released!</h4>
+    <p id="floatingUpdateSubtitle" class="floating-update-subtitle">New Android update live with avatars, animations &amp; real audio:</p>
+    <ul id="floatingUpdateList" class="floating-update-list">
+      <li>SIGMA OG 1 Emotions, Actions &amp; Animated Avatar sticker packs</li>
+      <li>Custom Face-to-Avatar pack maker with confirmation &amp; clean templates</li>
+      <li>Daily auto-added animated stickers from online stores + auto-meme reactions</li>
+      <li>Original real meme audios (no AI voice) &amp; 1-click WhatsApp audio share</li>
+    </ul>
+    <div class="floating-update-actions">
+      <a
+        id="floatingUpdateDownloadBtn"
+        href="https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk"
+        download="SigmaOG-WA-Stickers.apk"
+        class="btn btn-primary btn-sm js-apk-download floating-update-cta"
+        rel="noopener noreferrer"
+      >
+        Download OG1.1.2 APK
+      </a>
+      <button type="button" id="floatingUpdateLaterBtn" class="btn btn-outline btn-sm">Later</button>
+    </div>
+  </aside>
+
+  <button type="button" id="floatingUpdateReopenPill" class="floating-update-pill hidden" aria-label="Show latest app update notification">
+    <span class="pulse-dot"></span>
+    <span id="floatingUpdatePillText">OG1.1.2 Update Live</span>
+  </button>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 

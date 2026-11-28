@@ -2,6 +2,7 @@ package com.example.ai
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.data.ResilientApiManager
 import com.example.data.StickerAiStyle
 import com.example.data.StickerAnimationStyle
 import com.google.firebase.Firebase
@@ -43,19 +44,47 @@ data class DiscoveredTrendPack(
     val stickers: List<DiscoveredTrendSticker>
 )
 
+data class AiImageResult(
+    val bitmap: Bitmap,
+    val modelUsed: String,
+    val usedFailover: Boolean
+)
+
+/**
+ * Firebase AI Logic service with automatic multi-model failover chain:
+ * - Image generation: gemini-nano-banana-2.1 -> gemini-3.1-flash-lite-image -> gemini-3-pro-image
+ * - Text/JSON generation: gemini-3.8-flash -> gemini-3.5-flash-lite
+ * Automatically switches models on failure/timeout/quota and reports health to ResilientApiManager.
+ */
 class GeminiStickerService {
 
-    private val imageModel by lazy {
-        val config = generationConfig {
+    private val imageGenerationConfig by lazy {
+        generationConfig {
             responseModalities = listOf(ResponseModality.IMAGE)
         }
-        Firebase.ai.generativeModel(
-            modelName = "gemini-nano-banana-2.1",
-            generationConfig = config
+    }
+
+    private val imageModels by lazy {
+        listOf(
+            Triple(
+                "ai_img_primary",
+                "gemini-nano-banana-2.1",
+                Firebase.ai.generativeModel("gemini-nano-banana-2.1", generationConfig = imageGenerationConfig)
+            ),
+            Triple(
+                "ai_img_lite",
+                "gemini-3.1-flash-lite-image",
+                Firebase.ai.generativeModel("gemini-3.1-flash-lite-image", generationConfig = imageGenerationConfig)
+            ),
+            Triple(
+                "ai_img_pro",
+                "gemini-3-pro-image",
+                Firebase.ai.generativeModel("gemini-3-pro-image", generationConfig = imageGenerationConfig)
+            )
         )
     }
 
-    private val vinglishIdeasModel by lazy {
+    private val vinglishIdeasConfig by lazy {
         val ideaSchema = Schema.obj(
             properties = mapOf(
                 "ideas" to Schema.array(
@@ -75,17 +104,28 @@ class GeminiStickerService {
                 )
             )
         )
-        val config = generationConfig {
+        generationConfig {
             responseMimeType = "application/json"
             responseSchema = ideaSchema
         }
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = config
+    }
+
+    private val vinglishModels by lazy {
+        listOf(
+            Triple(
+                "ai_text_primary",
+                "gemini-3.8-flash",
+                Firebase.ai.generativeModel("gemini-3.8-flash", generationConfig = vinglishIdeasConfig)
+            ),
+            Triple(
+                "ai_text_lite",
+                "gemini-3.5-flash-lite",
+                Firebase.ai.generativeModel("gemini-3.5-flash-lite", generationConfig = vinglishIdeasConfig)
+            )
         )
     }
 
-    private val trendDiscoveryModel by lazy {
+    private val trendDiscoveryConfig by lazy {
         val trendSchema = Schema.obj(
             properties = mapOf(
                 "packs" to Schema.array(
@@ -117,20 +157,31 @@ class GeminiStickerService {
                 )
             )
         )
-        val config = generationConfig {
+        generationConfig {
             responseMimeType = "application/json"
             responseSchema = trendSchema
         }
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = config
+    }
+
+    private val trendModels by lazy {
+        listOf(
+            Triple(
+                "ai_text_primary",
+                "gemini-3.8-flash",
+                Firebase.ai.generativeModel("gemini-3.8-flash", generationConfig = trendDiscoveryConfig)
+            ),
+            Triple(
+                "ai_text_lite",
+                "gemini-3.5-flash-lite",
+                Firebase.ai.generativeModel("gemini-3.5-flash-lite", generationConfig = trendDiscoveryConfig)
+            )
         )
     }
 
-    suspend fun generateStickerImage(
+    suspend fun generateStickerImageWithFailover(
         userPrompt: String,
         style: StickerAiStyle
-    ): Bitmap {
+    ): AiImageResult {
         val fullPrompt = buildString {
             append("Create a single centered WhatsApp die-cut sticker illustration of: ")
             append(userPrompt.trim())
@@ -139,15 +190,46 @@ class GeminiStickerService {
             append(". Keep the subject crisp, expressive, bold colors, clean isolated sticker silhouette with a thick white sticker border on a dark solid background. Do not render messy small text.")
         }
 
-        val response = withTimeout(60_000L) {
-            imageModel.generateContent(fullPrompt)
+        var lastError: Exception? = null
+        imageModels.forEachIndexed { idx, (providerId, modelName, model) ->
+            val start = System.currentTimeMillis()
+            try {
+                val response = withTimeout(55_000L) {
+                    model.generateContent(fullPrompt)
+                }
+                val bitmap = response.candidates.firstOrNull()
+                    ?.content?.parts?.filterIsInstance<ImagePart>()
+                    ?.firstOrNull()?.image
+                if (bitmap != null) {
+                    ResilientApiManager.recordSuccess(
+                        providerId = providerId,
+                        latencyMs = System.currentTimeMillis() - start,
+                        isBackupFailover = idx > 0
+                    )
+                    return AiImageResult(bitmap = bitmap, modelUsed = modelName, usedFailover = idx > 0)
+                }
+                val emptyErr = IllegalStateException("$modelName returned no image.")
+                ResilientApiManager.recordFailure(providerId, emptyErr.message ?: "No image")
+                lastError = emptyErr
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "AI image model $modelName failed, trying next model in failover chain: ${e.message}")
+                ResilientApiManager.recordFailure(providerId, e.message ?: "Error")
+                lastError = e
+                // If API key itself is invalid (e.g., placeholder CI build), stop retrying remaining cloud models immediately
+                if (e.message?.contains("API key not valid", ignoreCase = true) == true) {
+                    throw e
+                }
+            }
         }
-        val bitmap = response.candidates.firstOrNull()
-            ?.content?.parts?.filterIsInstance<ImagePart>()
-            ?.firstOrNull()?.image
-
-        return bitmap ?: throw IllegalStateException("Gemini did not return an image. Try a clearer sticker prompt.")
+        throw lastError ?: IllegalStateException("AI image generation unavailable right now.")
     }
+
+    suspend fun generateStickerImage(
+        userPrompt: String,
+        style: StickerAiStyle
+    ): Bitmap = generateStickerImageWithFailover(userPrompt, style).bitmap
 
     suspend fun remixPhotoAsSticker(
         sourceBitmap: Bitmap,
@@ -163,19 +245,94 @@ class GeminiStickerService {
             append("Keep the main subject recognizable, expressive, vibrant, with a thick crisp white die-cut sticker outline.")
         }
 
-        val response = withTimeout(60_000L) {
-            imageModel.generateContent(
-                content {
-                    image(sourceBitmap)
-                    text(prompt)
+        var lastError: Exception? = null
+        imageModels.forEachIndexed { idx, (providerId, modelName, model) ->
+            val start = System.currentTimeMillis()
+            try {
+                val response = withTimeout(55_000L) {
+                    model.generateContent(
+                        content {
+                            image(sourceBitmap)
+                            text(prompt)
+                        }
+                    )
                 }
-            )
+                val bitmap = response.candidates.firstOrNull()
+                    ?.content?.parts?.filterIsInstance<ImagePart>()
+                    ?.firstOrNull()?.image
+                if (bitmap != null) {
+                    ResilientApiManager.recordSuccess(
+                        providerId = providerId,
+                        latencyMs = System.currentTimeMillis() - start,
+                        isBackupFailover = idx > 0
+                    )
+                    return bitmap
+                }
+                ResilientApiManager.recordFailure(providerId, "No remixed image returned")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Photo remix model $modelName failed, switching failover: ${e.message}")
+                ResilientApiManager.recordFailure(providerId, e.message ?: "Error")
+                lastError = e
+                if (e.message?.contains("API key not valid", ignoreCase = true) == true) {
+                    throw e
+                }
+            }
         }
-        val bitmap = response.candidates.firstOrNull()
-            ?.content?.parts?.filterIsInstance<ImagePart>()
-            ?.firstOrNull()?.image
+        throw lastError ?: IllegalStateException("AI photo remix failed. Please try again.")
+    }
 
-        return bitmap ?: throw IllegalStateException("Gemini could not remix this photo. Please try again.")
+    /**
+     * Converts a user's uploaded selfie/portrait into a crisp chibi cartoon face avatar head
+     * on a clean solid dark background (#14181F) with a thick white die-cut outline so
+     * AvatarStickerEngine can cleanly extract the head and place it onto all 12 emotion/action
+     * sticker templates with zero messy edges.
+     */
+    suspend fun generateCartoonFaceAvatar(sourcePhoto: Bitmap): Bitmap {
+        val prompt = """
+            Turn the person in this photo into a super clean, adorable 2D chibi cartoon face avatar head sticker (head and face only, NO body, NO shoulders, NO text, NO props).
+            Preserve the person's exact hairstyle, glasses if worn, beard/mustache if present, eyebrows, skin tone, and facial likeness in a charming expressive anime-chibi style with big bright eyes and smooth shading.
+            Center the cartoon head neatly in the middle of the square canvas with a crisp thick white die-cut sticker outline around the head contour.
+            Place the isolated head on a completely uniform flat dark charcoal background (#14181F) with zero gradients, zero patterns, and zero shadows outside the white border.
+        """.trimIndent()
+
+        var lastError: Exception? = null
+        imageModels.forEachIndexed { idx, (providerId, modelName, model) ->
+            val start = System.currentTimeMillis()
+            try {
+                val response = withTimeout(55_000L) {
+                    model.generateContent(
+                        content {
+                            image(sourcePhoto)
+                            text(prompt)
+                        }
+                    )
+                }
+                val bitmap = response.candidates.firstOrNull()
+                    ?.content?.parts?.filterIsInstance<ImagePart>()
+                    ?.firstOrNull()?.image
+                if (bitmap != null) {
+                    ResilientApiManager.recordSuccess(
+                        providerId = providerId,
+                        latencyMs = System.currentTimeMillis() - start,
+                        isBackupFailover = idx > 0
+                    )
+                    return bitmap
+                }
+                ResilientApiManager.recordFailure(providerId, "No avatar image returned")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Avatar generation model $modelName failed, trying failover: ${e.message}")
+                ResilientApiManager.recordFailure(providerId, e.message ?: "Error")
+                lastError = e
+                if (e.message?.contains("API key not valid", ignoreCase = true) == true) {
+                    throw e
+                }
+            }
+        }
+        throw lastError ?: IllegalStateException("AI avatar generation temporarily unavailable.")
     }
 
     suspend fun generateVinglishCaptions(topic: String): List<VinglishCaptionIdea> {
@@ -184,30 +341,49 @@ class GeminiStickerService {
             Keep captions ultra punchy for stickers and make voiceScript fun to hear aloud!
         """.trimIndent()
 
-        val response = withTimeout(45_000L) {
-            vinglishIdeasModel.generateContent(prompt)
-        }
-        val rawJson = response.text
-            ?: throw IllegalStateException("Empty response from Gemini.")
-
-        val root = JSONObject(rawJson)
-        val ideasArr = root.getJSONArray("ideas")
-        return buildList {
-            for (i in 0 until ideasArr.length()) {
-                val obj = ideasArr.getJSONObject(i)
-                add(
-                    VinglishCaptionIdea(
-                        captionTop = obj.getString("captionTop"),
-                        captionBottom = obj.optString("captionBottom", ""),
-                        voiceScript = obj.getString("voiceScript"),
-                        emojis = obj.optString("emojis", "🔥,😎"),
-                        animationStyle = StickerAnimationStyle.fromString(
-                            obj.optString("animationStyle", "BOUNCE")
+        var lastError: Exception? = null
+        vinglishModels.forEachIndexed { idx, (providerId, modelName, model) ->
+            val start = System.currentTimeMillis()
+            try {
+                val response = withTimeout(40_000L) {
+                    model.generateContent(prompt)
+                }
+                val rawJson = response.text ?: throw IllegalStateException("Empty response from $modelName.")
+                val root = JSONObject(rawJson)
+                val ideasArr = root.getJSONArray("ideas")
+                val parsed = buildList {
+                    for (i in 0 until ideasArr.length()) {
+                        val obj = ideasArr.getJSONObject(i)
+                        add(
+                            VinglishCaptionIdea(
+                                captionTop = obj.getString("captionTop"),
+                                captionBottom = obj.optString("captionBottom", ""),
+                                voiceScript = obj.getString("voiceScript"),
+                                emojis = obj.optString("emojis", "🔥,😎"),
+                                animationStyle = StickerAnimationStyle.fromString(
+                                    obj.optString("animationStyle", "BOUNCE")
+                                )
+                            )
                         )
+                    }
+                }
+                if (parsed.isNotEmpty()) {
+                    ResilientApiManager.recordSuccess(
+                        providerId = providerId,
+                        latencyMs = System.currentTimeMillis() - start,
+                        isBackupFailover = idx > 0
                     )
-                )
+                    return parsed
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Vinglish model $modelName failed, trying failover: ${e.message}")
+                ResilientApiManager.recordFailure(providerId, e.message ?: "Error")
+                lastError = e
             }
         }
+        throw lastError ?: IllegalStateException("Could not generate Vinglish captions right now.")
     }
 
     suspend fun discoverTrendingStickerPacks(existingPackNames: List<String>): List<DiscoveredTrendPack> {
@@ -222,55 +398,67 @@ class GeminiStickerService {
             $avoidClause
         """.trimIndent()
 
-        try {
-            val response = withTimeout(45_000L) {
-                trendDiscoveryModel.generateContent(prompt)
-            }
-            val rawJson = response.text
-                ?: throw IllegalStateException("Trend discovery returned empty data.")
-
-            val root = JSONObject(rawJson)
-            val packsArr = root.getJSONArray("packs")
-            return buildList {
-                for (i in 0 until packsArr.length()) {
-                    val p = packsArr.getJSONObject(i)
-                    val sArr = p.getJSONArray("stickers")
-                    val stickers = buildList {
-                        for (j in 0 until sArr.length()) {
-                            val s = sArr.getJSONObject(j)
+        var lastError: Exception? = null
+        trendModels.forEachIndexed { idx, (providerId, modelName, model) ->
+            val start = System.currentTimeMillis()
+            try {
+                val response = withTimeout(45_000L) {
+                    model.generateContent(prompt)
+                }
+                val rawJson = response.text ?: throw IllegalStateException("Trend discovery returned empty data.")
+                val root = JSONObject(rawJson)
+                val packsArr = root.getJSONArray("packs")
+                val parsed = buildList {
+                    for (i in 0 until packsArr.length()) {
+                        val p = packsArr.getJSONObject(i)
+                        val sArr = p.getJSONArray("stickers")
+                        val stickers = buildList {
+                            for (j in 0 until sArr.length()) {
+                                val s = sArr.getJSONObject(j)
+                                add(
+                                    DiscoveredTrendSticker(
+                                        captionTop = s.getString("captionTop"),
+                                        captionBottom = s.optString("captionBottom", ""),
+                                        voiceScript = s.getString("voiceScript"),
+                                        emojis = s.optString("emojis", "🔥,😂"),
+                                        animationStyle = StickerAnimationStyle.fromString(
+                                            s.optString("animationStyle", "BOUNCE")
+                                        ),
+                                        accentColorHex = s.optString("accentColorHex", "#25D366")
+                                    )
+                                )
+                            }
+                        }
+                        if (stickers.size >= 3) {
                             add(
-                                DiscoveredTrendSticker(
-                                    captionTop = s.getString("captionTop"),
-                                    captionBottom = s.optString("captionBottom", ""),
-                                    voiceScript = s.getString("voiceScript"),
-                                    emojis = s.optString("emojis", "🔥,😂"),
-                                    animationStyle = StickerAnimationStyle.fromString(
-                                        s.optString("animationStyle", "BOUNCE")
-                                    ),
-                                    accentColorHex = s.optString("accentColorHex", "#25D366")
+                                DiscoveredTrendPack(
+                                    packName = p.getString("packName"),
+                                    category = p.optString("category", "Reels Viral"),
+                                    description = p.optString("description", "Fresh viral social media meme drop."),
+                                    trendSource = p.optString("trendSource", "Reels & Shorts"),
+                                    heatScore = p.optInt("heatScore", 94).coerceIn(80, 99),
+                                    stickers = stickers
                                 )
                             )
                         }
                     }
-                    if (stickers.size >= 3) {
-                        add(
-                            DiscoveredTrendPack(
-                                packName = p.getString("packName"),
-                                category = p.optString("category", "Reels Viral"),
-                                description = p.optString("description", "Fresh viral social media meme drop."),
-                                trendSource = p.optString("trendSource", "Reels & Shorts"),
-                                heatScore = p.optInt("heatScore", 94).coerceIn(80, 99),
-                                stickers = stickers
-                            )
-                        )
-                    }
                 }
+                if (parsed.isNotEmpty()) {
+                    ResilientApiManager.recordSuccess(
+                        providerId = providerId,
+                        latencyMs = System.currentTimeMillis() - start,
+                        isBackupFailover = idx > 0
+                    )
+                    return parsed
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Trend discovery model $modelName failed, switching failover: ${e.message}")
+                ResilientApiManager.recordFailure(providerId, e.message ?: "Error")
+                lastError = e
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Trend discovery failed", e)
-            throw e
         }
+        throw lastError ?: IllegalStateException("Trend discovery failed across all AI models.")
     }
 }

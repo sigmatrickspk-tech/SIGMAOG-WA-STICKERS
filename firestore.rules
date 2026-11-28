@@ -285,6 +285,100 @@ service cloud.firestore {
         ]);
     }
 
+    function isValidUserProfileFields(data, targetUid) {
+      return data.keys().hasAll([
+          'userId', 'displayName', 'email', 'photoUrl',
+          'whatsappExportsCount', 'customStickersCount', 'savedPacksCount',
+          'createdAt', 'lastLoginAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'displayName', 'email', 'photoUrl',
+          'whatsappExportsCount', 'customStickersCount', 'savedPacksCount',
+          'createdAt', 'lastLoginAt'
+        ]) &&
+        isValidString(data.userId, 1, 128) &&
+        data.userId == request.auth.uid &&
+        data.userId == targetUid &&
+        isValidString(data.displayName, 1, 80) &&
+        isValidString(data.email, 0, 120) &&
+        isValidOptionalHttpsUrl(data.photoUrl) &&
+        data.whatsappExportsCount is int && data.whatsappExportsCount >= 0 && data.whatsappExportsCount <= 1000000 &&
+        data.customStickersCount is int && data.customStickersCount >= 0 && data.customStickersCount <= 1000000 &&
+        data.savedPacksCount is int && data.savedPacksCount >= 0 && data.savedPacksCount <= 100000 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.lastLoginAt);
+    }
+
+    function isValidUserProfileUpdate(newData, oldData, targetUid) {
+      return isValidUserProfileFields(newData, targetUid) &&
+        newData.userId == oldData.userId &&
+        newData.createdAt == oldData.createdAt &&
+        newData.diff(oldData).affectedKeys().hasOnly([
+          'displayName', 'email', 'photoUrl',
+          'whatsappExportsCount', 'customStickersCount', 'savedPacksCount',
+          'lastLoginAt'
+        ]);
+    }
+
+    function isValidDailyDropFields(data) {
+      return data.keys().hasAll([
+          'packName', 'publisher', 'category', 'description', 'dropDate',
+          'heatScore', 'published', 'syncedByUid', 'stickersJson',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'packName', 'publisher', 'category', 'description', 'dropDate',
+          'heatScore', 'published', 'syncedByUid', 'stickersJson',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.packName, 1, 60) &&
+        isValidString(data.publisher, 1, 60) &&
+        isValidString(data.category, 1, 40) &&
+        isValidString(data.description, 0, 240) &&
+        isValidString(data.dropDate, 4, 20) &&
+        data.heatScore is int && data.heatScore >= 0 && data.heatScore <= 100 &&
+        data.published is bool &&
+        isValidString(data.syncedByUid, 1, 128) &&
+        isValidString(data.stickersJson, 2, 16000) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDailyDropCreate(data) {
+      return isValidDailyDropFields(data) &&
+        data.syncedByUid == request.auth.uid;
+    }
+
+    function isValidDailyDropUpdate(newData, oldData) {
+      return isValidDailyDropFields(newData) &&
+        newData.syncedByUid == oldData.syncedByUid &&
+        newData.createdAt == oldData.createdAt &&
+        newData.diff(oldData).affectedKeys().hasOnly([
+          'packName', 'publisher', 'category', 'description', 'dropDate',
+          'heatScore', 'published', 'stickersJson', 'updatedAt'
+        ]);
+    }
+
+    function isValidAppReleaseConfigFields(data) {
+      return data.keys().hasAll([
+          'latestVersionCode', 'latestVersionName', 'releaseNotes',
+          'downloadUrl', 'forceUpdate', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'latestVersionCode', 'latestVersionName', 'releaseNotes',
+          'downloadUrl', 'forceUpdate', 'updatedAt'
+        ]) &&
+        data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 999999 &&
+        isValidString(data.latestVersionName, 1, 30) &&
+        isValidString(data.releaseNotes, 0, 500) &&
+        data.downloadUrl is string &&
+        data.downloadUrl.size() >= 10 &&
+        data.downloadUrl.size() <= 500 &&
+        data.downloadUrl.matches('^https://[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(/.*)?$') &&
+        data.forceUpdate is bool &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // ===============================================================
     // COLLECTION RULES
     // ===============================================================
@@ -351,6 +445,31 @@ service cloud.firestore {
         existing().userId == request.auth.uid &&
         isValidStickerFolderUpdate(incoming(), existing());
       allow delete: if isSignedIn() && isValidId(folderId) && existing().userId == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isBootstrapAdmin();
+      allow create: if isSignedIn() && request.auth.uid == userId && isValidUserProfileFields(incoming(), userId);
+      allow update: if isSignedIn() && request.auth.uid == userId && isValidUserProfileUpdate(incoming(), existing(), userId);
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    match /daily_drops/{dropId} {
+      allow get: if isSignedIn() && (existing().published == true || isAdmin());
+      allow list: if isSignedIn() && (existing().published == true || isBootstrapAdmin());
+      allow create: if isSignedIn() && isValidId(dropId) && isValidDailyDropCreate(incoming());
+      allow update: if isSignedIn() && isValidId(dropId) &&
+        (existing().syncedByUid == request.auth.uid || isAdmin()) &&
+        isValidDailyDropUpdate(incoming(), existing());
+      allow delete: if isAdmin() || (isSignedIn() && existing().syncedByUid == request.auth.uid);
+    }
+
+    match /app_config/{configId} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidId(configId) && isValidAppReleaseConfigFields(incoming());
+      allow delete: if isAdmin();
     }
   }
 }

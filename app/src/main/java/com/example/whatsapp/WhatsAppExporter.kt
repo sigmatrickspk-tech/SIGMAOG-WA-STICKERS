@@ -235,7 +235,8 @@ object WhatsAppExporter {
         context: Context,
         sticker: StickerEntity,
         includeVoiceClip: Boolean = false,
-        resolvedFile: File? = null
+        resolvedFile: File? = null,
+        resolvedAudioFile: File? = null
     ): Boolean {
         val stickerFile = resolvedFile ?: File(sticker.imagePath)
         if (!stickerFile.exists() || stickerFile.length() == 0L) return false
@@ -244,8 +245,10 @@ object WhatsAppExporter {
         val (exportFile, mimeType) = prepareMessagingShareImage(context, stickerFile)
         val imageUri = FileProvider.getUriForFile(context, authority, exportFile)
 
-        val voiceFile = if (includeVoiceClip && sticker.voiceAudioPath.isNotBlank()) {
-            File(sticker.voiceAudioPath).takeIf { it.exists() && it.length() > 0L }
+        val voiceFile = if (includeVoiceClip) {
+            resolvedAudioFile?.takeIf { it.exists() && it.length() > 0L }
+                ?: sticker.voiceAudioPath.takeIf { it.isNotBlank() }?.let(::File)
+                    ?.takeIf { it.exists() && it.length() > 0L }
         } else null
 
         val stickerTitle = sticker.captionTop.ifBlank { "SigmaOG Sticker" }
@@ -255,12 +258,7 @@ object WhatsAppExporter {
                 append(" ")
                 append(sticker.captionBottom)
             }
-            if (sticker.voiceText.isNotBlank()) {
-                append(" 🔊 \"")
-                append(sticker.voiceText)
-                append("\"")
-            }
-            append(" — SigmaOG WA Stickers")
+            append(" — made by SIGMA OG 1 • SigmaOG WA Stickers")
         }.trim()
 
         val shareIntent = if (voiceFile != null) {
@@ -271,7 +269,7 @@ object WhatsAppExporter {
                 putExtra(Intent.EXTRA_SUBJECT, stickerTitle)
                 putExtra(Intent.EXTRA_TITLE, stickerTitle)
                 putExtra(Intent.EXTRA_TEXT, captionText)
-                clipData = ClipData.newUri(context.contentResolver, "SigmaOG Sticker", imageUri).apply {
+                clipData = ClipData.newUri(context.contentResolver, "SigmaOG Audio Sticker", imageUri).apply {
                     addItem(ClipData.Item(audioUri))
                 }
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -295,6 +293,72 @@ object WhatsAppExporter {
 
         return runCatching {
             val chooser = Intent.createChooser(shareIntent, "Export Sticker to Messaging Apps").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(chooser)
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Shares a sticker together with its original real meme audio clip directly into WhatsApp
+     * (or falls back to the native messaging chooser if WhatsApp is not installed).
+     */
+    fun shareAudioStickerToWhatsApp(
+        context: Context,
+        sticker: StickerEntity,
+        resolvedStickerFile: File,
+        resolvedAudioFile: File?
+    ): Boolean {
+        if (!resolvedStickerFile.exists() || resolvedStickerFile.length() == 0L) return false
+        val authority = "${BuildConfig.APPLICATION_ID}.fileprovider"
+        val (exportFile, mimeType) = prepareMessagingShareImage(context, resolvedStickerFile)
+        val imageUri = FileProvider.getUriForFile(context, authority, exportFile)
+        val waPackage = findInstalledWhatsAppPackage(context)
+        val caption = "${sticker.captionTop} ${sticker.captionBottom} — made by SIGMA OG 1 • SigmaOG WA Stickers".trim()
+
+        val validAudio = resolvedAudioFile?.takeIf { it.exists() && it.length() > 0L }
+        val intent = if (validAudio != null) {
+            val audioUri = FileProvider.getUriForFile(context, authority, validAudio)
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "*/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(imageUri, audioUri))
+                putExtra(Intent.EXTRA_TEXT, caption)
+                clipData = ClipData.newUri(context.contentResolver, "SigmaOG Audio Sticker", imageUri).apply {
+                    addItem(ClipData.Item(audioUri))
+                }
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (!waPackage.isNullOrBlank()) setPackage(waPackage)
+            }.also {
+                grantUriPermissionToShareTargets(context, it, imageUri)
+                grantUriPermissionToShareTargets(context, it, audioUri)
+            }
+        } else {
+            Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, imageUri)
+                putExtra(Intent.EXTRA_TEXT, caption)
+                clipData = ClipData.newUri(context.contentResolver, "SigmaOG Sticker", imageUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (!waPackage.isNullOrBlank()) setPackage(waPackage)
+            }.also {
+                grantUriPermissionToShareTargets(context, it, imageUri)
+            }
+        }
+
+        return runCatching {
+            val launchIntent = if (!waPackage.isNullOrBlank()) {
+                intent.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            } else {
+                Intent.createChooser(intent, "Send Audio Sticker to WhatsApp").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+            context.startActivity(launchIntent)
+            true
+        }.recoverCatching {
+            intent.setPackage(null)
+            val chooser = Intent.createChooser(intent, "Send Audio Sticker").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(chooser)

@@ -38,6 +38,7 @@ class VoiceStickerManager(private val context: Context) {
     private var trimStopRunnable: Runnable? = null
 
     val soundboard = MemeSoundboardEngine(context.applicationContext)
+    val realAudioEngine = RealMemeAudioEngine(context.applicationContext)
     private val preloadedSfxFiles = ConcurrentHashMap<MemeSoundEffect, File>()
     private val cachedDurationsMs = ConcurrentHashMap<String, Int>()
 
@@ -54,8 +55,8 @@ class VoiceStickerManager(private val context: Context) {
     val preloadedEffectsCount: StateFlow<Int> = _preloadedEffectsCount.asStateFlow()
 
     /**
-     * Pre-loads all built-in meme WAV sound effects into an in-memory File index on Dispatchers.IO
-     * so sticker tap previews start immediately with zero main-thread disk I/O.
+     * Pre-loads both offline WAV fallback SFX and real original meme MP3 clips into local cache
+     * on Dispatchers.IO so sticker tap previews play genuine meme audio immediately.
      */
     suspend fun preloadAllSoundEffects() = withContext(Dispatchers.IO) {
         soundboard.ensureAllSoundEffects()
@@ -68,9 +69,32 @@ class VoiceStickerManager(private val context: Context) {
             }
         }
         _preloadedEffectsCount.value = loaded
+        runCatching { realAudioEngine.preloadAllOriginalAudios() }
+    }
+
+    suspend fun resolveRealAudioFile(
+        soundEffectKey: String,
+        customAudioPath: String = ""
+    ): File? = withContext(Dispatchers.IO) {
+        if (customAudioPath.isNotBlank()) {
+            val custom = File(customAudioPath)
+            if (custom.exists() && custom.length() > 0L) return@withContext custom
+        }
+        val key = soundEffectKey.ifBlank { MemeSoundEffect.VINE_BOOM.key }
+        val originalMp3 = runCatching { realAudioEngine.ensureOriginalAudioFile(key) }.getOrNull()
+        if (originalMp3 != null && originalMp3.exists() && originalMp3.length() > 256L) {
+            return@withContext originalMp3
+        }
+        prepareSoundEffectFile(MemeSoundEffect.fromKey(key))
     }
 
     suspend fun prepareSoundEffectFile(effect: MemeSoundEffect): File? {
+        val original = withContext(Dispatchers.IO) {
+            runCatching { realAudioEngine.ensureOriginalAudioFile(effect.key) }.getOrNull()
+        }
+        if (original != null && original.exists() && original.length() > 256L) {
+            return original
+        }
         val cached = preloadedSfxFiles[effect]
         if (cached != null && cached.exists() && cached.length() > 0L) {
             return cached
@@ -86,6 +110,7 @@ class VoiceStickerManager(private val context: Context) {
     }
 
     fun getPreloadedSoundEffect(effect: MemeSoundEffect): File? {
+        realAudioEngine.getCachedOriginalAudio(effect.key)?.let { return it }
         return preloadedSfxFiles[effect]?.takeIf { it.exists() && it.length() > 0L }
     }
 
@@ -144,10 +169,10 @@ class VoiceStickerManager(private val context: Context) {
     }
 
     /**
-     * Plays real audio for a sticker, supporting optional segment trimming ([trimStartFraction]..[trimEndFraction]):
-     * 1) If user recorded or imported a real MP3/WAV/M4A audio clip, plays that trimmed clip directly.
-     * 2) Otherwise plays the sticker's preloaded WAV Meme Soundboard SFX segment, then follows with
-     *    the Vinglish voice punchline if present (unless [sfxOnly] is true during trim preview).
+     * Plays genuine original meme audio for a sticker (NEVER chains robotic AI TTS after meme SFX):
+     * 1) If user recorded or imported a real MP3/WAV/M4A clip, plays that trimmed clip directly.
+     * 2) Otherwise plays the real original meme MP3 cached by [RealMemeAudioEngine] (with offline WAV SFX fallback).
+     * 3) Only falls back to spoken TTS if a sticker has no audio clip and no meme sound effect key.
      */
     fun playStickerVoice(
         stickerId: String,
@@ -176,41 +201,56 @@ class VoiceStickerManager(private val context: Context) {
                         _playingStickerId.value = null
                     }
                 },
-                onErrorFallback = { if (!sfxOnly) speakVinglishLine(stickerId, voiceText) else _playingStickerId.value = null }
+                onErrorFallback = {
+                    if (_playingStickerId.value == stickerId) _playingStickerId.value = null
+                }
             )
             return
         }
 
-        // Play preloaded or freshly prepared meme SFX WAV segment, then deliver Vinglish voice drop!
-        if (soundEffectKey.isNotBlank()) {
-            val effect = MemeSoundEffect.fromKey(soundEffectKey)
-            val sfxFile = preparedSfxFile
-                ?: getPreloadedSoundEffect(effect)
-                ?: runCatching { soundboard.ensureSoundEffectFile(effect) }.getOrNull()
+        val effectiveKey = soundEffectKey.ifBlank { MemeSoundEffect.VINE_BOOM.key }
+        val effect = MemeSoundEffect.fromKey(effectiveKey)
+        val realAudioFile = preparedSfxFile?.takeIf { it.exists() && it.length() > 0L }
+            ?: realAudioEngine.getCachedOriginalAudio(effectiveKey)
+            ?: preloadedSfxFiles[effect]?.takeIf { it.exists() && it.length() > 0L }
+            ?: runCatching { soundboard.ensureSoundEffectFile(effect) }.getOrNull()
 
-            if (sfxFile != null && sfxFile.exists() && sfxFile.length() > 0L) {
-                preloadedSfxFiles[effect] = sfxFile
-                playAudioFile(
-                    stickerId = stickerId,
-                    audioFile = sfxFile,
-                    trimStartFraction = safeStart,
-                    trimEndFraction = safeEnd,
-                    onComplete = {
-                        if (!sfxOnly && voiceText.isNotBlank()) {
-                            speakVinglishLine(stickerId, voiceText)
-                        } else if (_playingStickerId.value == stickerId) {
-                            _playingStickerId.value = null
-                        }
-                    },
-                    onErrorFallback = {
-                        if (!sfxOnly) speakVinglishLine(stickerId, voiceText) else _playingStickerId.value = null
+        if (realAudioFile != null && realAudioFile.exists() && realAudioFile.length() > 0L) {
+            playAudioFile(
+                stickerId = stickerId,
+                audioFile = realAudioFile,
+                trimStartFraction = safeStart,
+                trimEndFraction = safeEnd,
+                onComplete = {
+                    if (_playingStickerId.value == stickerId) {
+                        _playingStickerId.value = null
                     }
-                )
-                return
-            }
+                },
+                onErrorFallback = {
+                    val wavFallback = preloadedSfxFiles[effect]
+                        ?: runCatching { soundboard.ensureSoundEffectFile(effect) }.getOrNull()
+                    if (wavFallback != null && wavFallback.absolutePath != realAudioFile.absolutePath) {
+                        playAudioFile(
+                            stickerId = stickerId,
+                            audioFile = wavFallback,
+                            trimStartFraction = safeStart,
+                            trimEndFraction = safeEnd,
+                            onComplete = {
+                                if (_playingStickerId.value == stickerId) _playingStickerId.value = null
+                            },
+                            onErrorFallback = {
+                                if (_playingStickerId.value == stickerId) _playingStickerId.value = null
+                            }
+                        )
+                    } else if (_playingStickerId.value == stickerId) {
+                        _playingStickerId.value = null
+                    }
+                }
+            )
+            return
         }
 
-        if (!sfxOnly) {
+        if (!sfxOnly && soundEffectKey.isBlank()) {
             speakVinglishLine(stickerId, voiceText)
         }
     }
@@ -222,12 +262,11 @@ class VoiceStickerManager(private val context: Context) {
         trimEndFraction: Float = 1f
     ) {
         stopPlayback()
-        val sfxFile = preparedSfxFile
-            ?: getPreloadedSoundEffect(effect)
+        val sfxFile = preparedSfxFile?.takeIf { it.exists() && it.length() > 0L }
+            ?: realAudioEngine.getCachedOriginalAudio(effect.key)
+            ?: preloadedSfxFiles[effect]?.takeIf { it.exists() && it.length() > 0L }
             ?: runCatching { soundboard.ensureSoundEffectFile(effect) }.getOrNull()
             ?: return
-        if (!sfxFile.exists() || sfxFile.length() == 0L) return
-        preloadedSfxFiles[effect] = sfxFile
         playAudioFile(
             stickerId = "sfx_preview_${effect.key}",
             audioFile = sfxFile,
@@ -239,7 +278,22 @@ class VoiceStickerManager(private val context: Context) {
                 }
             },
             onErrorFallback = {
-                if (_playingStickerId.value == "sfx_preview_${effect.key}") {
+                val wavFallback = preloadedSfxFiles[effect]
+                    ?: runCatching { soundboard.ensureSoundEffectFile(effect) }.getOrNull()
+                if (wavFallback != null && wavFallback.absolutePath != sfxFile.absolutePath) {
+                    playAudioFile(
+                        stickerId = "sfx_preview_${effect.key}",
+                        audioFile = wavFallback,
+                        trimStartFraction = trimStartFraction.coerceIn(0f, 0.90f),
+                        trimEndFraction = trimEndFraction.coerceIn(0.08f, 1f),
+                        onComplete = {
+                            if (_playingStickerId.value == "sfx_preview_${effect.key}") _playingStickerId.value = null
+                        },
+                        onErrorFallback = {
+                            if (_playingStickerId.value == "sfx_preview_${effect.key}") _playingStickerId.value = null
+                        }
+                    )
+                } else if (_playingStickerId.value == "sfx_preview_${effect.key}") {
                     _playingStickerId.value = null
                 }
             }

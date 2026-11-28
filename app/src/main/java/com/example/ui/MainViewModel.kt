@@ -14,7 +14,11 @@ import com.example.audio.MemeSoundEffect
 import com.example.audio.VoiceStickerManager
 import com.example.data.AdBannerEntity
 import com.example.data.AppSettings
+import com.example.data.AppUpdateChecker
+import com.example.data.AppUpdateInfo
 import com.example.data.AudioTrimRange
+import com.example.data.AutoStickerEngine
+import com.example.data.AvatarEmotionTemplate
 import com.example.data.EdgeAutoCropper
 import com.example.data.EditorTextPosition
 import com.example.data.InterestRecommendationEngine
@@ -25,6 +29,7 @@ import com.example.data.PreferencesManager
 import com.example.data.RealInternetMeme
 import com.example.data.RealMemeApiService
 import com.example.data.RecommendedSticker
+import com.example.data.ResilientApiManager
 import com.example.data.StickerAiStyle
 import com.example.data.StickerAnimationStyle
 import com.example.data.StickerCutoutShape
@@ -35,6 +40,8 @@ import com.example.data.SupportTicketEntity
 import com.example.data.UserInterestProfile
 import com.example.data.UserInterestTopic
 import com.example.firebase.CloudAdBanner
+import com.example.firebase.CloudAppReleaseConfig
+import com.example.firebase.CloudDailyDrop
 import com.example.firebase.CloudStickerFolder
 import com.example.firebase.CloudTrendingMeme
 import com.example.firebase.CloudUserInterestProfile
@@ -110,6 +117,14 @@ sealed interface TrendScanUiState {
     data object Scanning : TrendScanUiState
     data class Success(val packsAdded: Int) : TrendScanUiState
     data class Error(val message: String) : TrendScanUiState
+}
+
+sealed interface AvatarMakerUiState {
+    data object Idle : AvatarMakerUiState
+    data class Generating(val statusLabel: String) : AvatarMakerUiState
+    data class AwaitingConfirmation(val avatarHead: Bitmap, val usedCloudAi: Boolean) : AvatarMakerUiState
+    data class Confirmed(val avatarHead: Bitmap) : AvatarMakerUiState
+    data class Error(val message: String) : AvatarMakerUiState
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -418,6 +433,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _trendScanState = MutableStateFlow<TrendScanUiState>(TrendScanUiState.Idle)
     val trendScanState: StateFlow<TrendScanUiState> = _trendScanState.asStateFlow()
 
+    private val _avatarMakerState = MutableStateFlow<AvatarMakerUiState>(AvatarMakerUiState.Idle)
+    val avatarMakerState: StateFlow<AvatarMakerUiState> = _avatarMakerState.asStateFlow()
+
+    private val _createdAvatarPack = MutableStateFlow<PackWithStickers?>(null)
+    val createdAvatarPack: StateFlow<PackWithStickers?> = _createdAvatarPack.asStateFlow()
+
+    private val _isBuildingAvatarPack = MutableStateFlow(false)
+    val isBuildingAvatarPack: StateFlow<Boolean> = _isBuildingAvatarPack.asStateFlow()
+
     private val _pickedPhotoBitmap = MutableStateFlow<Bitmap?>(null)
     val pickedPhotoBitmap: StateFlow<Bitmap?> = _pickedPhotoBitmap.asStateFlow()
 
@@ -481,11 +505,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _pendingWhatsAppExport = MutableStateFlow<PendingWhatsAppExport?>(null)
     val pendingWhatsAppExport: StateFlow<PendingWhatsAppExport?> = _pendingWhatsAppExport.asStateFlow()
 
+    // Self-healing Multi-API Failover Status
+    val apiFailoverSummary = ResilientApiManager.summary
+
+    // Auto-Update Pull System (Cloud Firestore app_config/release + GitHub Releases failover)
+    private val _cloudReleaseUpdate = MutableStateFlow<AppUpdateInfo?>(null)
+    private val _githubReleaseUpdate = MutableStateFlow<AppUpdateInfo?>(null)
+    private val _updateDialogDismissed = MutableStateFlow(false)
+
+    val availableAppUpdate: StateFlow<AppUpdateInfo?> = combine(
+        _cloudReleaseUpdate,
+        _githubReleaseUpdate
+    ) { cloud, gh ->
+        val best = when {
+            cloud != null && cloud.isUpdateAvailable -> cloud
+            gh != null && gh.isUpdateAvailable -> gh
+            else -> null
+        }
+        best
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val showUpdateDialog: StateFlow<Boolean> = combine(
+        availableAppUpdate,
+        _updateDialogDismissed
+    ) { update, dismissed ->
+        update != null && update.isUpdateAvailable && (update.forceUpdate || !dismissed)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    // Post-Update "What's New" Highlights (shown once per versionCode, zero secrets exposed)
+    private val installedVersionPair: Pair<Int, String> = AppUpdateChecker.getInstalledVersion(appContext)
+    val installedVersionName: String = installedVersionPair.second
+    private val _showWhatsNewDialog = MutableStateFlow(false)
+    val showWhatsNewDialog: StateFlow<Boolean> = _showWhatsNewDialog.asStateFlow()
+
     private var cloudBannersJob: Job? = null
     private var cloudFavoritesJob: Job? = null
     private var cloudTrendingMemesJob: Job? = null
     private var cloudInterestProfileJob: Job? = null
     private var cloudFoldersJob: Job? = null
+    private var cloudDailyDropsJob: Job? = null
+    private var cloudReleaseConfigJob: Job? = null
     private var searchInterestSignalJob: Job? = null
     private var lastObservedUid: String? = null
 
@@ -501,13 +560,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             preferences.recordAppSessionStart()
             delay(120L)
-            repository.ensureSeeded()
+            val needsWatermarkMigration = preferences.getWatermarkVersionApplied() < 1
+            repository.ensureSeeded(forceWatermarkRefresh = needsWatermarkMigration)
+            if (needsWatermarkMigration) {
+                preferences.setWatermarkVersionApplied(1)
+            }
             refreshOfflineStorageSize()
             TrendWorkScheduler.setAutoTrendSync(appContext, settings.value.autoTrendSyncEnabled)
+
+            // Show one-time "What's New" dialog for new or recently updated users
+            val lastSeenVersion = preferences.getLastSeenChangelogVersionCode()
+            if (lastSeenVersion < installedVersionPair.first) {
+                _showWhatsNewDialog.value = true
+            }
+
+            // Automatically run today's daily custom + online sticker drop (zero APK updates needed)
+            delay(650L)
+            val dropResult = AutoStickerEngine.runDailyAutoStickerDrop(
+                context = appContext,
+                repository = repository,
+                realMemeApi = realMemeApi,
+                aiService = aiService,
+                cloudRepo = cloudRepo,
+                forceNow = false
+            )
+            if (dropResult.packsCreatedOrUpdated > 0) {
+                refreshOfflineStorageSize()
+                _snackbarMessage.value = dropResult.summaryMessage
+            }
         }
         viewModelScope.launch(Dispatchers.IO) {
             delay(300L)
             voiceManager.preloadAllSoundEffects()
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(900L)
+            val ghUpdate = AppUpdateChecker.pullLatestUpdateFromGitHub(appContext)
+            if (ghUpdate != null && ghUpdate.isUpdateAvailable) {
+                _githubReleaseUpdate.value = ghUpdate
+            }
         }
         lastObservedUid = FirebaseAuth.getInstance().currentUser?.uid
         restartCloudObservers()
@@ -518,12 +609,106 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun dismissUpdateDialog() {
+        _updateDialogDismissed.value = true
+    }
+
+    fun reopenUpdateDialog() {
+        _updateDialogDismissed.value = false
+    }
+
+    fun openUpdateDownloadUrl(url: String) {
+        val target = url.ifBlank { AppUpdateChecker.OFFICIAL_WEBSITE_URL }
+        val opened = SecurityUtils.openSafeExternalUrl(appContext, target)
+        if (!opened) {
+            SecurityUtils.openSafeExternalUrl(appContext, AppUpdateChecker.OFFICIAL_WEBSITE_URL)
+        }
+    }
+
+    fun copyUpdateDownloadUrl(url: String) {
+        val target = url.ifBlank { AppUpdateChecker.OFFICIAL_WEBSITE_URL }
+        val clipboard = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("SigmaOG Update Link", target))
+        _snackbarMessage.value = "Update download link copied: $target"
+    }
+
+    fun dismissWhatsNewDialog() {
+        _showWhatsNewDialog.value = false
+        viewModelScope.launch {
+            preferences.setLastSeenChangelogVersionCode(installedVersionPair.first)
+        }
+    }
+
     private fun restartCloudObservers() {
+        syncCurrentUserProfileToCloud()
         observeCloudActiveBanners()
         observeCloudFavorites()
         observeCloudTrendingMemes()
         observeCloudInterestProfile()
         observeCloudStickerFolders()
+        observeCloudDailyDrops()
+        observeCloudAppReleaseConfig()
+    }
+
+    private fun syncCurrentUserProfileToCloud() {
+        if (FirebaseAuth.getInstance().currentUser == null) return
+        viewModelScope.launch {
+            val s = settings.value
+            val customCount = allPacks.value.filter { it.pack.isUserCreated }.sumOf { it.stickers.size }
+            cloudRepo.upsertCurrentUserProfile(
+                whatsappExportsCount = s.totalWhatsAppExports,
+                customStickersCount = customCount,
+                savedPacksCount = allPacks.value.size
+            ).onFailure { Log.w(TAG, "Cloud user profile sync warning: ${it.message}") }
+        }
+    }
+
+    private fun observeCloudDailyDrops() {
+        cloudDailyDropsJob?.cancel()
+        cloudDailyDropsJob = viewModelScope.launch {
+            cloudRepo.observeDailyDrops(isAdminMode = false)
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError != null) {
+                        Log.w(TAG, "Cloud daily drops listener warning: ${fsError.code}")
+                    } else if (error is CancellationException) {
+                        throw error
+                    }
+                }
+                .collect { drops ->
+                    if (drops.isNotEmpty()) {
+                        val imported = AutoStickerEngine.ingestCloudDailyDrops(drops, repository, realMemeApi)
+                        if (imported > 0) {
+                            refreshOfflineStorageSize()
+                            _snackbarMessage.value = "Auto-added $imported new live sticker pack(s) over the air!"
+                        }
+                    }
+                }
+        }
+    }
+
+    private fun observeCloudAppReleaseConfig() {
+        cloudReleaseConfigJob?.cancel()
+        cloudReleaseConfigJob = viewModelScope.launch {
+            cloudRepo.observeAppReleaseConfig()
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError != null) {
+                        Log.w(TAG, "Cloud release config listener warning: ${fsError.code}")
+                    } else if (error is CancellationException) {
+                        throw error
+                    }
+                }
+                .collect { config ->
+                    if (config != null) {
+                        _cloudReleaseUpdate.value = AppUpdateChecker.evaluateFromCloudConfig(appContext, config)
+                    }
+                }
+        }
     }
 
     private fun observeCloudStickerFolders() {
@@ -1085,12 +1270,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val readyFile = withContext(Dispatchers.IO) {
                     repository.ensureStickerFileReady(sticker)
                 }
+                val audioFile = if (includeVoice) {
+                    voiceManager.resolveRealAudioFile(sticker.soundEffectKey, sticker.voiceAudioPath)
+                } else null
                 val ok = withContext(Dispatchers.IO) {
                     WhatsAppExporter.shareSingleSticker(
                         context = appContext,
                         sticker = sticker,
                         includeVoiceClip = includeVoice,
-                        resolvedFile = readyFile
+                        resolvedFile = readyFile,
+                        resolvedAudioFile = audioFile
                     )
                 }
                 if (ok) {
@@ -1103,6 +1292,138 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 Log.e(TAG, "Sticker share failed", e)
                 _snackbarMessage.value = "Share failed: ${e.localizedMessage ?: "Try again"}"
+            }
+        }
+    }
+
+    fun shareAudioStickerToWhatsApp(sticker: StickerEntity) {
+        recordRecentStickerInteraction(sticker.id)
+        trackStickerInterest(sticker.id, InterestSignalType.SHARE)
+        viewModelScope.launch {
+            try {
+                val readyFile = withContext(Dispatchers.IO) {
+                    repository.ensureStickerFileReady(sticker)
+                }
+                val audioFile = voiceManager.resolveRealAudioFile(
+                    soundEffectKey = sticker.soundEffectKey,
+                    customAudioPath = sticker.voiceAudioPath
+                )
+                val ok = withContext(Dispatchers.IO) {
+                    WhatsAppExporter.shareAudioStickerToWhatsApp(
+                        context = appContext,
+                        sticker = sticker,
+                        resolvedStickerFile = readyFile,
+                        resolvedAudioFile = audioFile
+                    )
+                }
+                if (ok) {
+                    preferences.incrementStickersShared()
+                } else {
+                    _snackbarMessage.value = "Could not open WhatsApp Audio Sticker share."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Audio sticker share failed", e)
+                _snackbarMessage.value = "Audio share failed: ${e.localizedMessage ?: "Try again"}"
+            }
+        }
+    }
+
+    /**
+     * Step 1 of Custom Face Avatar Maker:
+     * Decodes user's chosen photo, transforms face into a clean cartoon avatar via Firebase AI Logic
+     * (with instant automatic failover to on-device cartoonizer), extracts clean transparent head,
+     * and pauses in [AvatarMakerUiState.AwaitingConfirmation] so the user confirms before pack creation.
+     */
+    fun generateUserAvatarFromPhoto(uri: Uri) {
+        viewModelScope.launch {
+            _createdAvatarPack.value = null
+            _avatarMakerState.value = AvatarMakerUiState.Generating("Turning your photo into a clean cartoon avatar...")
+            try {
+                val decoded: Bitmap? = withContext(Dispatchers.IO) {
+                    repository.renderer.decodeUriToBitmap(uri)
+                }
+                if (decoded == null) {
+                    _avatarMakerState.value = AvatarMakerUiState.Error("Could not read that photo. Please pick another clear portrait.")
+                    return@launch
+                }
+
+                var usedCloudAi = false
+                val avatarHead: Bitmap = withContext(Dispatchers.IO) {
+                    val cloudRaw = runCatching {
+                        aiService.generateCartoonFaceAvatar(decoded)
+                    }.getOrNull()
+                    if (cloudRaw != null) {
+                        usedCloudAi = true
+                        val extracted = repository.avatarEngine.extractCleanAvatarHead(cloudRaw)
+                        if (extracted !== cloudRaw) runCatching { cloudRaw.recycle() }
+                        extracted
+                    } else {
+                        repository.avatarEngine.createOnDeviceCartoonAvatar(decoded)
+                    }
+                }
+                runCatching { decoded.recycle() }
+
+                _avatarMakerState.value = AvatarMakerUiState.AwaitingConfirmation(
+                    avatarHead = avatarHead,
+                    usedCloudAi = usedCloudAi
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Avatar generation failed", e)
+                _avatarMakerState.value = AvatarMakerUiState.Error(
+                    e.localizedMessage ?: "Avatar generation failed. Please try another photo."
+                )
+            }
+        }
+    }
+
+    fun confirmGeneratedAvatar() {
+        val current = _avatarMakerState.value
+        if (current is AvatarMakerUiState.AwaitingConfirmation) {
+            _avatarMakerState.value = AvatarMakerUiState.Confirmed(current.avatarHead)
+            _snackbarMessage.value = "Avatar confirmed! Now select templates and create your sticker pack."
+        }
+    }
+
+    fun resetAvatarMaker() {
+        _avatarMakerState.value = AvatarMakerUiState.Idle
+        _createdAvatarPack.value = null
+    }
+
+    fun buildConfirmedUserAvatarPack(
+        packName: String,
+        templates: List<AvatarEmotionTemplate>,
+        animatedWebp: Boolean
+    ) {
+        val confirmed = _avatarMakerState.value as? AvatarMakerUiState.Confirmed ?: return
+        if (_isBuildingAvatarPack.value) return
+        viewModelScope.launch {
+            _isBuildingAvatarPack.value = true
+            try {
+                val builtPack = repository.buildUserAvatarStickerPack(
+                    avatarHead = confirmed.avatarHead,
+                    packName = packName,
+                    templates = templates,
+                    animatedWebp = animatedWebp
+                )
+                if (builtPack != null) {
+                    _createdAvatarPack.value = builtPack
+                    refreshOfflineStorageSize()
+                    _snackbarMessage.value =
+                        "Created '${builtPack.pack.name}' (${builtPack.publishedStickers.size} stickers)! Tap Add to WhatsApp."
+                } else {
+                    _snackbarMessage.value = "Could not build avatar pack. Please try again."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Avatar pack creation failed", e)
+                _snackbarMessage.value = "Pack build error: ${e.localizedMessage ?: "Try again"}"
+            } finally {
+                _isBuildingAvatarPack.value = false
             }
         }
     }
@@ -1259,22 +1580,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
-            _aiImageState.value = AiImageGenUiState.Loading("Synthesizing ${style.label} sticker (30–60s)...")
+            _aiImageState.value = AiImageGenUiState.Loading("Synthesizing ${style.label} sticker (auto-failover active)...")
             try {
                 val bitmap = aiService.generateStickerImage(cleanPrompt, style)
                 _originalAiBitmap.value = bitmap
                 _isAiAutoCropped.value = false
                 _lastAutoCropInfo.value = null
                 _aiImageState.value = AiImageGenUiState.Success(bitmap, cleanPrompt)
-            } catch (e: TimeoutCancellationException) {
-                _aiImageState.value = AiImageGenUiState.Error("Sticker generation timed out after 60 seconds. Please retry.")
-            } catch (e: QuotaExceededException) {
-                _aiImageState.value = AiImageGenUiState.Error("AI image quota reached. Please try again shortly.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "AI sticker generation failed", e)
-                _aiImageState.value = AiImageGenUiState.Error(e.localizedMessage ?: "AI sticker generation failed.")
+                Log.w(TAG, "Cloud AI sticker generation unavailable, auto-switching to SigmaOG Auto Art Engine: ${e.message}")
+                val fallbackBitmap = withContext(Dispatchers.Default) {
+                    val start = System.currentTimeMillis()
+                    val shortTop = cleanPrompt.split(" ").take(3).joinToString(" ").uppercase().take(20)
+                    val bmp = repository.renderer.synthesizeAutoCustomStickerBitmap(
+                        prompt = cleanPrompt,
+                        style = style,
+                        captionTop = shortTop,
+                        captionBottom = "SIGMAOG EDITION",
+                        emojis = "🔥,😎",
+                        accentColorHex = "#25D366"
+                    )
+                    ResilientApiManager.recordSuccess(
+                        "ai_img_studio_engine",
+                        latencyMs = System.currentTimeMillis() - start,
+                        isBackupFailover = true
+                    )
+                    bmp
+                }
+                _originalAiBitmap.value = fallbackBitmap
+                _isAiAutoCropped.value = false
+                _lastAutoCropInfo.value = null
+                _aiImageState.value = AiImageGenUiState.Success(fallbackBitmap, cleanPrompt)
+                _snackbarMessage.value = "Auto-switched to SigmaOG Art Engine — custom sticker ready (made by SIGMAOG1)!"
             }
         }
     }
@@ -1297,15 +1636,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _lastAutoCropInfo.value = null
                 _aiImageState.value = AiImageGenUiState.Success(remixed, instruction.ifBlank { style.label })
                 _snackbarMessage.value = "AI sticker remix ready! Add Vinglish text & save to pack."
-            } catch (e: TimeoutCancellationException) {
-                _aiImageState.value = AiImageGenUiState.Error("AI remix timed out after 60 seconds.")
-            } catch (e: QuotaExceededException) {
-                _aiImageState.value = AiImageGenUiState.Error("Rate limit exceeded. Try again shortly.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Photo AI remix failed", e)
-                _aiImageState.value = AiImageGenUiState.Error(e.localizedMessage ?: "Photo remix failed.")
+                Log.w(TAG, "Cloud photo AI remix unavailable, applying local vinyl sticker style: ${e.message}")
+                val styledLocal = withContext(Dispatchers.Default) {
+                    val borderHex = when (style) {
+                        StickerAiStyle.DESI_COMIC -> "#FFB300"
+                        StickerAiStyle.NEON_3D -> "#00E5FF"
+                        StickerAiStyle.CHIBI_ANIME -> "#FF3B8D"
+                        StickerAiStyle.RETRO_BOLLY -> "#FF6D00"
+                        StickerAiStyle.SIGMA_MINIMAL -> "#25D366"
+                    }
+                    ResilientApiManager.recordSuccess("ai_img_studio_engine", latencyMs = 40L, isBackupFailover = true)
+                    repository.renderer.composeCustomBitmapSticker(
+                        source = source,
+                        shape = StickerCutoutShape.ROUNDED_BADGE,
+                        topCaption = instruction.trim().take(20),
+                        bottomCaption = style.label.uppercase(),
+                        textColorHex = "#FFFFFF",
+                        borderColorHex = borderHex
+                    )
+                }
+                _pickedPhotoBitmap.value = styledLocal
+                _aiImageState.value = AiImageGenUiState.Success(styledLocal, instruction.ifBlank { style.label })
+                _snackbarMessage.value = "Auto-switched to Local Vinyl FX — photo styled & stamped made by SIGMAOG1!"
             }
         }
     }
@@ -1317,15 +1672,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val ideas = aiService.generateVinglishCaptions(clean)
                 _vinglishIdeasState.value = VinglishIdeasUiState.Success(ideas)
-            } catch (e: TimeoutCancellationException) {
-                _vinglishIdeasState.value = VinglishIdeasUiState.Error("Caption generation timed out.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Vinglish caption generation failed", e)
-                _vinglishIdeasState.value = VinglishIdeasUiState.Error(
-                    e.localizedMessage ?: "Could not generate Vinglish captions."
+                Log.w(TAG, "Cloud Vinglish AI unavailable, auto-switching to SigmaOG Vinglish Engine: ${e.message}")
+                ResilientApiManager.recordSuccess("ai_text_local", latencyMs = 15L, isBackupFailover = true)
+                val shortTopic = clean.split(" ").take(2).joinToString(" ").uppercase().take(16)
+                val fallbackIdeas = listOf(
+                    VinglishCaptionIdea(
+                        captionTop = "$shortTopic OP!",
+                        captionBottom = "FULL SIGMA MODE",
+                        voiceScript = "$clean full sigma mode activated!",
+                        emojis = "🔥,😎",
+                        animationStyle = StickerAnimationStyle.BOUNCE
+                    ),
+                    VinglishCaptionIdea(
+                        captionTop = "BRO SCENE ON HAI",
+                        captionBottom = shortTopic,
+                        voiceScript = "Bro scene on hai! $clean!",
+                        emojis = "⚡,😂",
+                        animationStyle = StickerAnimationStyle.PULSE
+                    ),
+                    VinglishCaptionIdea(
+                        captionTop = "LEVEL ALAG HAI",
+                        captionBottom = "NO COMPETITION",
+                        voiceScript = "Level hi alag hai bhai, no competition!",
+                        emojis = "👑,🗿",
+                        animationStyle = StickerAnimationStyle.GLITCH_SHAKE
+                    ),
+                    VinglishCaptionIdea(
+                        captionTop = "MOYE MOYE BRO",
+                        captionBottom = "NEXT TIME PAKKA",
+                        voiceScript = "Moye moye bro, next time pakka!",
+                        emojis = "😭,🤣",
+                        animationStyle = StickerAnimationStyle.WOBBLE
+                    )
                 )
+                _vinglishIdeasState.value = VinglishIdeasUiState.Success(fallbackIdeas)
+                _snackbarMessage.value = "Auto-switched to SigmaOG Vinglish Engine — 4 fresh captions ready!"
             }
         }
     }
@@ -1454,13 +1838,108 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 voiceManager.clearRecordedVoice()
                 refreshOfflineStorageSize()
-                _snackbarMessage.value = "Custom voiced sticker saved offline & ready for WhatsApp!"
+                syncCurrentUserProfileToCloud()
+                _snackbarMessage.value = "Custom voiced sticker saved offline (made by SIGMAOG1)!"
                 onSaved(resolvedPackId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed saving custom sticker", e)
                 _snackbarMessage.value = "Save failed: ${e.localizedMessage ?: "Unknown error"}"
+            }
+        }
+    }
+
+    /**
+     * Saves the user's custom photo or AI sticker (stamped "made by SIGMAOG1") AND launches
+     * WhatsApp's 1-click importer immediately. If the pack has fewer than WhatsApp's 3-sticker minimum,
+     * automatically adds matching companion variants from the same photo so export works on the very first try!
+     */
+    fun saveAndAddStudioStickerToWhatsApp(
+        sourceBitmap: Bitmap,
+        targetPackId: String?,
+        newPackName: String?,
+        shape: StickerCutoutShape,
+        captionTop: String,
+        captionBottom: String,
+        textColorHex: String,
+        borderColorHex: String,
+        voiceText: String,
+        voiceAudioPath: String,
+        emojis: String,
+        animationStyle: StickerAnimationStyle,
+        soundEffectKey: String = MemeSoundEffect.VINE_BOOM.key
+    ) {
+        viewModelScope.launch {
+            try {
+                val resolvedPackId = when {
+                    !targetPackId.isNullOrBlank() -> targetPackId
+                    !newPackName.isNullOrBlank() -> repository.createCustomPack(newPackName).id
+                    else -> {
+                        val existingCustom = allPacks.value.firstOrNull { it.pack.isUserCreated }
+                        existingCustom?.pack?.id ?: repository.createCustomPack("My Photo Stickers").id
+                    }
+                }
+                repository.saveCustomStickerToPack(
+                    packId = resolvedPackId,
+                    sourceBitmap = sourceBitmap,
+                    shape = shape,
+                    captionTop = captionTop,
+                    captionBottom = captionBottom,
+                    textColorHex = textColorHex,
+                    borderColorHex = borderColorHex,
+                    voiceText = voiceText,
+                    voiceAudioPath = voiceAudioPath,
+                    emojis = emojis,
+                    animationStyle = animationStyle,
+                    soundEffectKey = soundEffectKey
+                )
+
+                // WhatsApp requires at least 3 stickers per pack — auto-add matching styled variants if needed
+                var currentPack = repository.getPackByIdSync(resolvedPackId)
+                val existingCount = currentPack?.publishedStickers?.size ?: 0
+                if (existingCount < 3) {
+                    val missing = 3 - existingCount
+                    val variantShapes = listOf(StickerCutoutShape.CIRCLE, StickerCutoutShape.SQUIRCLE)
+                    val variantBorders = listOf("#FFB300", "#00E5FF")
+                    val variantCaptions = listOf(
+                        (captionTop.ifBlank { "SIGMA VIBES" }) to "FULL OP 🔥",
+                        "LEGEND MODE" to (captionBottom.ifBlank { "ONLY FACTS" })
+                    )
+                    for (i in 0 until missing) {
+                        val (vTop, vBot) = variantCaptions[i % variantCaptions.size]
+                        repository.saveCustomStickerToPack(
+                            packId = resolvedPackId,
+                            sourceBitmap = sourceBitmap,
+                            shape = variantShapes[i % variantShapes.size],
+                            captionTop = vTop,
+                            captionBottom = vBot,
+                            textColorHex = textColorHex,
+                            borderColorHex = variantBorders[i % variantBorders.size],
+                            voiceText = voiceText,
+                            voiceAudioPath = voiceAudioPath,
+                            emojis = emojis,
+                            animationStyle = animationStyle,
+                            soundEffectKey = soundEffectKey
+                        )
+                    }
+                }
+
+                voiceManager.clearRecordedVoice()
+                currentPack = repository.downloadPackOffline(resolvedPackId)
+                refreshOfflineStorageSize()
+                syncCurrentUserProfileToCloud()
+
+                if (currentPack != null && currentPack.publishedStickers.size >= 3) {
+                    launchPreparedWhatsAppExport(currentPack)
+                } else {
+                    _snackbarMessage.value = "Sticker saved! Open pack to add to WhatsApp."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Save & Add to WhatsApp failed", e)
+                _snackbarMessage.value = "Could not export custom sticker: ${e.localizedMessage ?: "Try again"}"
             }
         }
     }
@@ -1602,21 +2081,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
+                val autoResult = AutoStickerEngine.runDailyAutoStickerDrop(
+                    context = appContext,
+                    repository = repository,
+                    realMemeApi = realMemeApi,
+                    aiService = aiService,
+                    cloudRepo = cloudRepo,
+                    forceNow = true
+                )
+
                 val existingNames = allPacks.value.map { it.pack.name }
-                val discovered = aiService.discoverTrendingStickerPacks(existingNames)
-                val added = repository.ingestDiscoveredTrends(discovered)
+                val aiAdded = runCatching {
+                    val discovered = aiService.discoverTrendingStickerPacks(existingNames)
+                    repository.ingestDiscoveredTrends(discovered)
+                }.getOrDefault(0)
+
+                val totalAdded = aiAdded + autoResult.packsCreatedOrUpdated
                 preferences.recordTrendSyncTimestamp()
                 refreshOfflineStorageSize()
-                _trendScanState.value = TrendScanUiState.Success(added)
+                _trendScanState.value = TrendScanUiState.Success(totalAdded)
                 _snackbarMessage.value = when {
-                    added > 0 && syncedMemes > 0 ->
-                        "Discovered $added viral packs & synced $syncedMemes trending memes to Firestore!"
-                    added > 0 ->
-                        "Discovered $added new viral voiced sticker packs & saved offline!"
+                    totalAdded > 0 && syncedMemes > 0 ->
+                        "Auto-added $totalAdded fresh packs & synced $syncedMemes live memes!"
+                    totalAdded > 0 ->
+                        "Auto-added $totalAdded new custom & viral sticker packs (made by SIGMAOG1)!"
                     syncedMemes > 0 ->
-                        "Synced $syncedMemes fresh trending social memes to Firestore!"
+                        "Synced $syncedMemes fresh trending social memes!"
                     else ->
-                        "Trend radar scanned — all latest memes & packs are up to date!"
+                        "All latest online memes & auto-stickers are up to date!"
                 }
             } catch (e: TimeoutCancellationException) {
                 _trendScanState.value = TrendScanUiState.Error("Trend radar timed out. Please retry.")
@@ -1680,6 +2172,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         cloudTrendingMemesJob?.cancel()
         cloudInterestProfileJob?.cancel()
         cloudFoldersJob?.cancel()
+        cloudDailyDropsJob?.cancel()
+        cloudReleaseConfigJob?.cancel()
         searchInterestSignalJob?.cancel()
         voiceManager.release()
     }

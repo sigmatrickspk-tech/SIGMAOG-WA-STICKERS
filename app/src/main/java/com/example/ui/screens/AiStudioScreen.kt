@@ -61,7 +61,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,11 +86,14 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import androidx.core.content.ContextCompat
 import com.example.audio.MemeSoundEffect
+import com.example.audio.RealMemeAudioEngine
+import com.example.data.AvatarEmotionTemplate
 import com.example.data.PackWithStickers
 import com.example.data.StickerAiStyle
 import com.example.data.StickerAnimationStyle
 import com.example.data.StickerCutoutShape
 import com.example.ui.AiImageGenUiState
+import com.example.ui.AvatarMakerUiState
 import com.example.ui.VinglishIdeasUiState
 import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CyberGold
@@ -153,10 +158,38 @@ fun AiStudioScreen(
         animationStyle: StickerAnimationStyle,
         soundEffectKey: String
     ) -> Unit,
+    onSaveAndAddToWhatsApp: (
+        bitmap: Bitmap,
+        targetPackId: String?,
+        newPackName: String?,
+        shape: StickerCutoutShape,
+        captionTop: String,
+        captionBottom: String,
+        textColorHex: String,
+        borderColorHex: String,
+        voiceText: String,
+        voiceAudioPath: String,
+        emojis: String,
+        animationStyle: StickerAnimationStyle,
+        soundEffectKey: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    initialTab: Int = 0,
+    avatarMakerState: AvatarMakerUiState = AvatarMakerUiState.Idle,
+    createdAvatarPack: PackWithStickers? = null,
+    isBuildingAvatarPack: Boolean = false,
+    onUploadPhotoForAvatar: (android.net.Uri) -> Unit = {},
+    onConfirmAvatar: () -> Unit = {},
+    onResetAvatar: () -> Unit = {},
+    onBuildAvatarPack: (packName: String, templates: List<AvatarEmotionTemplate>, animatedWebp: Boolean) -> Unit = { _, _, _ -> },
+    onAddCreatedAvatarPackToWhatsApp: (PackWithStickers) -> Unit = {},
+    onOpenCreatedAvatarPack: (String) -> Unit = {},
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = AI Generator, 1 = Photo Studio
+    var selectedTab by rememberSaveable { mutableIntStateOf(initialTab) } // 0 = Avatar Pack, 1 = Photo, 2 = AI Art
+    LaunchedEffect(initialTab) {
+        selectedTab = initialTab
+    }
     var promptText by rememberSaveable { mutableStateOf("") }
     var selectedAiStyle by rememberSaveable { mutableStateOf(StickerAiStyle.DESI_COMIC) }
     var selectedShape by rememberSaveable { mutableStateOf(StickerCutoutShape.ROUNDED_BADGE) }
@@ -201,7 +234,7 @@ fun AiStudioScreen(
         }
     }
 
-    val isAiTab = selectedTab == 0
+    val isAiTab = selectedTab == 2
     val activeBitmap: Bitmap? = if (isAiTab) {
         (aiImageState as? AiImageGenUiState.Success)?.bitmap
     } else {
@@ -233,8 +266,8 @@ fun AiStudioScreen(
                         SegmentedButton(
                             selected = selectedTab == 0,
                             onClick = { selectedTab = 0 },
-                            shape = SegmentedButtonDefaults.itemShape(0, 2),
-                            modifier = Modifier.testTag("studio_mode_ai"),
+                            shape = SegmentedButtonDefaults.itemShape(0, 3),
+                            modifier = Modifier.testTag("studio_mode_avatar"),
                             colors = SegmentedButtonDefaults.colors(
                                 activeContainerColor = WhatsAppEmerald,
                                 activeContentColor = Color(0xFF04210F),
@@ -242,12 +275,12 @@ fun AiStudioScreen(
                                 inactiveContentColor = Color.White
                             )
                         ) {
-                            Text("AI Generator", style = MaterialTheme.typography.labelLarge)
+                            Text("Avatar Pack", style = MaterialTheme.typography.labelMedium)
                         }
                         SegmentedButton(
                             selected = selectedTab == 1,
                             onClick = { selectedTab = 1 },
-                            shape = SegmentedButtonDefaults.itemShape(1, 2),
+                            shape = SegmentedButtonDefaults.itemShape(1, 3),
                             modifier = Modifier.testTag("studio_mode_photo"),
                             colors = SegmentedButtonDefaults.colors(
                                 activeContainerColor = WhatsAppEmerald,
@@ -256,14 +289,45 @@ fun AiStudioScreen(
                                 inactiveContentColor = Color.White
                             )
                         ) {
-                            Text("Photo to Sticker", style = MaterialTheme.typography.labelLarge)
+                            Text("Photo", style = MaterialTheme.typography.labelMedium)
+                        }
+                        SegmentedButton(
+                            selected = selectedTab == 2,
+                            onClick = { selectedTab = 2 },
+                            shape = SegmentedButtonDefaults.itemShape(2, 3),
+                            modifier = Modifier.testTag("studio_mode_ai"),
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = WhatsAppEmerald,
+                                activeContentColor = Color(0xFF04210F),
+                                inactiveContainerColor = CarbonSurface,
+                                inactiveContentColor = Color.White
+                            )
+                        ) {
+                            Text("AI Art", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
             }
 
-            // TAB 0: AI STICKER GENERATOR (Firebase AI Logic)
+            // TAB 0: CUSTOM FACE-TO-AVATAR STICKER PACK MAKER (Upload -> Confirm Avatar -> Templates -> 1-Click WhatsApp)
             if (selectedTab == 0) {
+                item(key = "avatar_maker_content") {
+                    AvatarMakerContent(
+                        avatarMakerState = avatarMakerState,
+                        createdAvatarPack = createdAvatarPack,
+                        isBuildingAvatarPack = isBuildingAvatarPack,
+                        onUploadPhotoForAvatar = onUploadPhotoForAvatar,
+                        onConfirmAvatar = onConfirmAvatar,
+                        onResetAvatar = onResetAvatar,
+                        onBuildAvatarPack = onBuildAvatarPack,
+                        onAddCreatedPackToWhatsApp = onAddCreatedAvatarPackToWhatsApp,
+                        onOpenCreatedPack = onOpenCreatedAvatarPack
+                    )
+                }
+            }
+
+            // TAB 2: AI STICKER GENERATOR (Firebase AI Logic)
+            if (selectedTab == 2) {
                 item(key = "ai_prompt_card") {
                     Card(
                         shape = RoundedCornerShape(22.dp),
@@ -380,7 +444,7 @@ fun AiStudioScreen(
                         }
                     }
                 }
-            } else {
+            } else if (selectedTab == 1) {
                 // TAB 1: PHOTO TO STICKER STUDIO
                 item(key = "photo_picker_card") {
                     Card(
@@ -456,7 +520,8 @@ fun AiStudioScreen(
                 }
             }
 
-            // LIVE PREVIEW & AI GENERATION STATUS
+            // LIVE PREVIEW, AUTO-CROP & CUSTOMIZE CARDS (Tabs 1 & 2 only; Tab 0 uses AvatarMakerContent)
+            if (selectedTab != 0) {
             item(key = "live_preview_card") {
                 Card(
                     shape = RoundedCornerShape(22.dp),
@@ -988,8 +1053,8 @@ fun AiStudioScreen(
                             }
                         }
 
-                        // Real Meme Soundboard SFX Selector
-                        Text("Real Meme Audio SFX", style = MaterialTheme.typography.labelLarge, color = CyberGold)
+                        // Real Original Meme Audio Selector (Genuine MP3 clips, NO robotic AI audio)
+                        Text("Original Real Meme Audio", style = MaterialTheme.typography.labelLarge, color = CyberGold)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(MemeSoundEffect.entries) { sfx ->
                                 FilterChip(
@@ -998,7 +1063,7 @@ fun AiStudioScreen(
                                         selectedSoundEffect = sfx
                                         onPreviewVoice("", "", sfx.key)
                                     },
-                                    label = { Text(sfx.displayName) },
+                                    label = { Text(RealMemeAudioEngine.displayTitleForKey(sfx.key)) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = CyberGold,
                                         selectedLabelColor = Color(0xFF1A1200)
@@ -1132,7 +1197,60 @@ fun AiStudioScreen(
                             )
                         }
 
+                        Text(
+                            text = "Every custom sticker is auto-stamped with 'made by SIGMAOG1' & formatted for WhatsApp (512×512 WebP).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyberGold
+                        )
+
                         Button(
+                            onClick = {
+                                val bmp = activeBitmap
+                                if (bmp == null) {
+                                    onShowMessage(
+                                        if (selectedTab == 0) {
+                                            "Generate an AI sticker first!"
+                                        } else {
+                                            "Pick a photo from your gallery first!"
+                                        }
+                                    )
+                                } else {
+                                    onSaveAndAddToWhatsApp(
+                                        bmp,
+                                        selectedPackId,
+                                        newPackName,
+                                        selectedShape,
+                                        captionTop,
+                                        captionBottom,
+                                        selectedTextColorHex,
+                                        selectedBorderColorHex,
+                                        voiceScript,
+                                        recordedVoicePath.orEmpty(),
+                                        "🔥,😎",
+                                        selectedAnimation,
+                                        selectedSoundEffect.key
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("save_and_add_wa_studio_btn"),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = WhatsAppEmerald,
+                                contentColor = Color(0xFF04210F)
+                            )
+                        ) {
+                            Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                "Save & Add to WhatsApp (1-Click)",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+
+                        OutlinedButton(
                             onClick = {
                                 val bmp = activeBitmap
                                 if (bmp == null) {
@@ -1163,20 +1281,19 @@ fun AiStudioScreen(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(52.dp)
+                                .height(48.dp)
                                 .testTag("save_studio_sticker_btn"),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = WhatsAppEmerald,
-                                contentColor = Color(0xFF04210F)
-                            )
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.7f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberGold)
                         ) {
-                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Save Sticker to Pack (Offline + WA Ready)", style = MaterialTheme.typography.labelLarge)
+                            Text("Save Sticker to Pack Only", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
+            }
             }
         }
     }

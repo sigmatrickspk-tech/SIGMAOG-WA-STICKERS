@@ -67,11 +67,14 @@ import com.example.data.SeedPacksCatalog
 import com.example.data.TicketStatus
 import com.example.security.SecurityUtils
 import com.example.whatsapp.WhatsAppExporter
+import androidx.compose.runtime.mutableIntStateOf
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.signOutGoogleAndFirebase
+import com.example.ui.components.AppUpdateAvailableDialog
 import com.example.ui.components.RealMemePreviewDialog
 import com.example.ui.components.StickerEditorDialog
 import com.example.ui.components.StickerPreviewDialog
+import com.example.ui.components.WhatsNewAfterUpdateDialog
 import com.example.ui.screens.AdminPanelScreen
 import com.example.ui.screens.AiStudioScreen
 import com.example.ui.screens.DiscoverScreen
@@ -179,6 +182,9 @@ private fun AuthenticatedSigmaOGApp(
     val aiImageState by viewModel.aiImageState.collectAsStateWithLifecycle()
     val vinglishIdeasState by viewModel.vinglishIdeasState.collectAsStateWithLifecycle()
     val trendScanState by viewModel.trendScanState.collectAsStateWithLifecycle()
+    val avatarMakerState by viewModel.avatarMakerState.collectAsStateWithLifecycle()
+    val createdAvatarPack by viewModel.createdAvatarPack.collectAsStateWithLifecycle()
+    val isBuildingAvatarPack by viewModel.isBuildingAvatarPack.collectAsStateWithLifecycle()
     val pickedPhotoBitmap by viewModel.pickedPhotoBitmap.collectAsStateWithLifecycle()
     val isAutoCropping by viewModel.isAutoCropping.collectAsStateWithLifecycle()
     val isPhotoAutoCropped by viewModel.isPhotoAutoCropped.collectAsStateWithLifecycle()
@@ -188,12 +194,16 @@ private fun AuthenticatedSigmaOGApp(
     val stickerFolders by viewModel.stickerFolders.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val pendingWhatsAppExport by viewModel.pendingWhatsAppExport.collectAsStateWithLifecycle()
+    val availableAppUpdate by viewModel.availableAppUpdate.collectAsStateWithLifecycle()
+    val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
+    val showWhatsNewDialog by viewModel.showWhatsNewDialog.collectAsStateWithLifecycle()
 
     val playingStickerId by viewModel.voiceManager.playingStickerId.collectAsStateWithLifecycle()
     val isRecordingVoice by viewModel.voiceManager.isRecording.collectAsStateWithLifecycle()
     val recordedVoicePath by viewModel.voiceManager.recordedVoicePath.collectAsStateWithLifecycle()
 
     var currentDestination by rememberSaveable(uid) { mutableStateOf(AppDestination.DISCOVER) }
+    var studioInitialTab by rememberSaveable(uid) { mutableIntStateOf(0) }
     var openPackId by rememberSaveable(uid) { mutableStateOf<String?>(null) }
     var showHelpSupport by rememberSaveable(uid) { mutableStateOf(false) }
     var showAdminPanel by rememberSaveable(uid) { mutableStateOf(false) }
@@ -328,6 +338,7 @@ private fun AuthenticatedSigmaOGApp(
             onPlayVoice = { viewModel.playStickerVoice(sticker) },
             onStopVoice = { viewModel.stopVoice() },
             onShareSticker = { includeVoice -> viewModel.shareSticker(sticker, includeVoice) },
+            onShareAudioToWhatsApp = { viewModel.shareAudioStickerToWhatsApp(sticker) },
             onCopyPackLink = { viewModel.copyPackOnlineLink(parentPack) },
             onDismiss = { previewStickerId = null }
         )
@@ -389,6 +400,23 @@ private fun AuthenticatedSigmaOGApp(
                 }
             },
             onDismiss = { previewRealMeme = null }
+        )
+    }
+
+    // Automatic App Update Pull Dialog with direct website download link
+    val currentUpdate = availableAppUpdate
+    if (showUpdateDialog && currentUpdate != null && currentUpdate.isUpdateAvailable) {
+        AppUpdateAvailableDialog(
+            updateInfo = currentUpdate,
+            onDownloadNow = viewModel::openUpdateDownloadUrl,
+            onCopyLink = viewModel::copyUpdateDownloadUrl,
+            onDismiss = viewModel::dismissUpdateDialog
+        )
+    } else if (showWhatsNewDialog) {
+        // Post-Update "What's New" Highlights (shown once per version, user-facing features only)
+        WhatsNewAfterUpdateDialog(
+            versionName = viewModel.installedVersionName,
+            onDismiss = viewModel::dismissWhatsNewDialog
         )
     }
 
@@ -613,8 +641,22 @@ private fun AuthenticatedSigmaOGApp(
                                 previewStickerId = it.id
                             },
                             onToggleFavorite = viewModel::toggleFavoriteSticker,
-                            onNavigateToStudio = { currentDestination = AppDestination.STUDIO },
+                            onNavigateToAvatarStudio = {
+                                studioInitialTab = 0
+                                currentDestination = AppDestination.STUDIO
+                            },
+                            onNavigateToPhotoStudio = {
+                                studioInitialTab = 1
+                                currentDestination = AppDestination.STUDIO
+                            },
+                            onNavigateToStudio = {
+                                studioInitialTab = 2
+                                currentDestination = AppDestination.STUDIO
+                            },
                             onNavigateToTrends = { currentDestination = AppDestination.TRENDS },
+                            availableAppUpdate = availableAppUpdate,
+                            onDownloadUpdate = viewModel::openUpdateDownloadUrl,
+                            onOpenUpdateDetails = viewModel::reopenUpdateDialog,
                             isExportingLivePack = isExportingLivePack,
                             onAddLiveMemesPackToWhatsApp = { meme ->
                                 viewModel.addLiveMemesPackToWhatsApp(priorityMeme = meme)
@@ -670,6 +712,33 @@ private fun AuthenticatedSigmaOGApp(
                                     onSaved = { savedPackId -> openPackId = savedPackId }
                                 )
                             },
+                            onSaveAndAddToWhatsApp = { bmp, packId, newPackName, shape, top, bottom, textHex, borderHex, voiceText, audioPath, emojis, anim, sfxKey ->
+                                viewModel.saveAndAddStudioStickerToWhatsApp(
+                                    sourceBitmap = bmp,
+                                    targetPackId = packId,
+                                    newPackName = newPackName,
+                                    shape = shape,
+                                    captionTop = top,
+                                    captionBottom = bottom,
+                                    textColorHex = textHex,
+                                    borderColorHex = borderHex,
+                                    voiceText = voiceText,
+                                    voiceAudioPath = audioPath,
+                                    emojis = emojis,
+                                    animationStyle = anim,
+                                    soundEffectKey = sfxKey
+                                )
+                            },
+                            initialTab = studioInitialTab,
+                            avatarMakerState = avatarMakerState,
+                            createdAvatarPack = createdAvatarPack,
+                            isBuildingAvatarPack = isBuildingAvatarPack,
+                            onUploadPhotoForAvatar = viewModel::generateUserAvatarFromPhoto,
+                            onConfirmAvatar = viewModel::confirmGeneratedAvatar,
+                            onResetAvatar = viewModel::resetAvatarMaker,
+                            onBuildAvatarPack = viewModel::buildConfirmedUserAvatarPack,
+                            onAddCreatedAvatarPackToWhatsApp = viewModel::addPackToWhatsApp,
+                            onOpenCreatedAvatarPack = { packId -> openPackId = packId },
                             onShowMessage = viewModel::showMessage
                         )
 

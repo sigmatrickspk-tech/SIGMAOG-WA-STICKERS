@@ -89,11 +89,16 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audio.MemeSoundEffect
+import com.example.data.ApiEndpointHealth
+import com.example.data.ApiFailoverSummary
+import com.example.data.AppUpdateChecker
+import com.example.data.AppUpdateInfo
 import com.example.data.BannerNetworkType
 import com.example.data.SeedPacksCatalog
 import com.example.data.StickerAnimationStyle
 import com.example.data.SupportTicketEntity
 import com.example.data.TicketStatus
+import com.example.firebase.CloudAppReleaseConfig
 import com.example.ui.AdminViewModel
 import com.example.ui.CloudSyncState
 import com.example.ui.theme.CarbonSurface
@@ -132,6 +137,11 @@ fun AdminPanelScreen(
     val sessionExpiredNotice by adminViewModel.sessionExpiredNotice.collectAsStateWithLifecycle()
     val cloudSyncState by adminViewModel.cloudSyncState.collectAsStateWithLifecycle()
     val cloudPacks by adminViewModel.cloudPacks.collectAsStateWithLifecycle()
+    val cloudUsers by adminViewModel.cloudUsers.collectAsStateWithLifecycle()
+    val cloudDailyDrops by adminViewModel.cloudDailyDrops.collectAsStateWithLifecycle()
+    val cloudReleaseConfig by adminViewModel.cloudReleaseConfig.collectAsStateWithLifecycle()
+    val apiFailoverSummary by adminViewModel.apiFailoverSummary.collectAsStateWithLifecycle()
+    val isRunningAutoJob by adminViewModel.isRunningAutoJob.collectAsStateWithLifecycle()
     val adminEmail by adminViewModel.adminEmail.collectAsStateWithLifecycle()
     val statusMessage by adminViewModel.statusMessage.collectAsStateWithLifecycle()
 
@@ -417,7 +427,7 @@ fun AdminPanelScreen(
                     // Admin Navigation Tabs
                     item(key = "admin_tabs") {
                         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            val labels = listOf("Stickers", "Banners", "Support", "Security")
+                            val labels = listOf("Packs", "Auto/API", "Banners", "Support", "Security")
                             labels.forEachIndexed { idx, label ->
                                 SegmentedButton(
                                     selected = selectedTab == idx,
@@ -434,7 +444,7 @@ fun AdminPanelScreen(
                                         inactiveContentColor = Color.White
                                     )
                                 ) {
-                                    Text(label, style = MaterialTheme.typography.labelMedium)
+                                    Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                                 }
                             }
                         }
@@ -629,7 +639,24 @@ fun AdminPanelScreen(
                         }
 
                         1 -> {
-                            // TAB 1: TOP AUTO-CAROUSEL BANNER MANAGER (Links / AdSense / Monetag)
+                            // TAB 1: SELF-HEALING MULTI-API MONITOR, AUTO STICKER GENERATOR & LIVE UPDATE PULL
+                            item(key = "admin_auto_api_control_panel") {
+                                AdminAutoApiAndReleaseSection(
+                                    cloudUsersCount = cloudUsers.size,
+                                    cloudPacksCount = cloudPacks.size,
+                                    cloudDropsCount = cloudDailyDrops.size,
+                                    apiSummary = apiFailoverSummary,
+                                    cloudReleaseConfig = cloudReleaseConfig,
+                                    isRunningJob = isRunningAutoJob,
+                                    onRunApiHealthCheck = adminViewModel::runApiHealthCheckAndAutoSwitch,
+                                    onTriggerAutoPackNow = adminViewModel::triggerAutoCreateCustomPackNow,
+                                    onPublishUpdate = adminViewModel::publishAppUpdateRelease
+                                )
+                            }
+                        }
+
+                        2 -> {
+                            // TAB 2: TOP AUTO-CAROUSEL BANNER MANAGER (Links / AdSense / Monetag)
                             item(key = "banner_creator_card") {
                                 AdminBannerCreatorCard(onSaveAdBanner = adminViewModel::saveAdBanner)
                             }
@@ -708,8 +735,8 @@ fun AdminPanelScreen(
                             }
                         }
 
-                        2 -> {
-                            // TAB 2: ADMIN SUPPORT INBOX
+                        3 -> {
+                            // TAB 3: ADMIN SUPPORT INBOX
                             item(key = "support_inbox_header") {
                                 Text(
                                     text = "User Support Inbox (${supportTickets.size})",
@@ -745,8 +772,8 @@ fun AdminPanelScreen(
                             }
                         }
 
-                        3 -> {
-                            // TAB 3: SECURITY, SESSION OUT, PIN & ACCOUNT SIGN-OUT
+                        4 -> {
+                            // TAB 4: SECURITY, SESSION OUT, PIN & ACCOUNT SIGN-OUT
                             item(key = "security_overview") {
                                 AdminSecurityTab(
                                     adminEmail = adminEmail,

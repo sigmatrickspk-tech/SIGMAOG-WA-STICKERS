@@ -106,6 +106,29 @@ class TrendSyncWorker(
             Log.w(TAG, "Gemini trend pack discovery failed: ${e.message}")
         }
 
+        // 3. Auto-create today's custom studio pack & categorized online WhatsApp meme packs
+        try {
+            val repository = StickerRepository(applicationContext)
+            val memeApi = RealMemeApiService()
+            val aiService = GeminiStickerService()
+            val autoResult = com.example.data.AutoStickerEngine.runDailyAutoStickerDrop(
+                context = applicationContext,
+                repository = repository,
+                realMemeApi = memeApi,
+                aiService = aiService,
+                cloudRepo = cloudRepo,
+                forceNow = false
+            )
+            if (autoResult.packsCreatedOrUpdated > 0) {
+                socialFeedSucceeded = true
+                Log.d(TAG, "AutoStickerEngine daily drop: ${autoResult.summaryMessage}")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "AutoStickerEngine background drop warning: ${e.message}")
+        }
+
         return if (socialFeedSucceeded || aiDiscoverySucceeded) {
             prefs.recordTrendSyncTimestamp()
             Result.success()

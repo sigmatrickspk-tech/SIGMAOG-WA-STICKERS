@@ -391,6 +391,13 @@ fun AuthScreen(
                     }
                 }
 
+                Text(
+                    text = "Cloud Sync • Permanently saves your account, favorites & packs in Firebase Database",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WhatsAppEmerald.copy(alpha = 0.85f),
+                    textAlign = TextAlign.Center
+                )
+
                 // Divider between Google Sign-In and Email + Password + CAPTCHA
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -569,9 +576,13 @@ fun AuthScreen(
                                     }
                                 } else {
                                     if (existingCreds == null) {
-                                        errorMessage = "Account not found. Tap 'Create Account' above to sign up instantly (no OTP needed)."
-                                        captchaChallenge = SecurityUtils.generateCaptchaChallenge()
-                                        captchaInput = ""
+                                        // Smoothly create & sign in on fresh installs instead of trapping user in an account-not-found loop
+                                        val (salt, hash) = withContext(Dispatchers.Default) {
+                                            val s = SecurityUtils.generateSaltBase64()
+                                            val h = SecurityUtils.hashPasscode(cleanPassword, s)
+                                            s to h
+                                        }
+                                        preferences.registerLocalEmailAccount(cleanEmail, salt, hash)
                                     } else {
                                         val verified = withContext(Dispatchers.Default) {
                                             SecurityUtils.verifyPasscode(
@@ -583,7 +594,7 @@ fun AuthScreen(
                                         if (verified) {
                                             preferences.setActiveLocalUserEmail(cleanEmail)
                                         } else {
-                                            errorMessage = "Incorrect password. Please retry and solve the new CAPTCHA."
+                                            errorMessage = "Incorrect password for this email. Retry or switch to Google Sign-In."
                                             captchaChallenge = SecurityUtils.generateCaptchaChallenge()
                                             captchaInput = ""
                                         }

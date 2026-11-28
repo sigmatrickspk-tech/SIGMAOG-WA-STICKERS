@@ -79,7 +79,10 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Face
 import com.example.data.AdBannerEntity
+import com.example.data.AppUpdateInfo
 import com.example.data.PackWithStickers
 import com.example.data.RealInternetMeme
 import com.example.data.RecommendedSticker
@@ -87,6 +90,7 @@ import com.example.data.StickerEntity
 import com.example.data.UserInterestTopic
 import com.example.ui.DiscoverFilter
 import com.example.ui.StickerSortOrder
+import com.example.ui.components.AppUpdateBannerCard
 import com.example.ui.components.AutoCarouselBanner
 import com.example.ui.components.StickerPackCard
 import com.example.ui.components.StickerThumbnailTile
@@ -137,6 +141,11 @@ fun DiscoverScreen(
     onToggleFavorite: (StickerEntity, String) -> Unit,
     onNavigateToStudio: () -> Unit,
     onNavigateToTrends: () -> Unit,
+    onNavigateToAvatarStudio: () -> Unit = onNavigateToStudio,
+    onNavigateToPhotoStudio: () -> Unit = onNavigateToStudio,
+    availableAppUpdate: AppUpdateInfo? = null,
+    onDownloadUpdate: (String) -> Unit = {},
+    onOpenUpdateDetails: () -> Unit = {},
     isExportingLivePack: Boolean = false,
     onAddLiveMemesPackToWhatsApp: (RealInternetMeme?) -> Unit = {},
     onCopyPackLink: (PackWithStickers) -> Unit = {},
@@ -208,6 +217,17 @@ fun DiscoverScreen(
                 )
             }
 
+            // Live Auto-Update Pull Banner with direct website download link
+            if (availableAppUpdate?.isUpdateAvailable == true) {
+                item(key = "live_app_update_banner") {
+                    AppUpdateBannerCard(
+                        updateInfo = availableAppUpdate,
+                        onDownloadClick = onDownloadUpdate,
+                        onOpenDetails = onOpenUpdateDetails
+                    )
+                }
+            }
+
             // Top Reusable AutoCarouselBanner (Text Promos + AdSense/Monetag Ready)
             if (carouselItems.isNotEmpty() && searchQuery.isBlank()) {
                 item(key = "top_auto_carousel_banner") {
@@ -225,7 +245,9 @@ fun DiscoverScreen(
                         autoTrendEnabled = autoTrendEnabled,
                         featuredSticker = featuredSticker,
                         onPreviewFeaturedSticker = { sticker -> onStickerTap(sticker) },
+                        onNavigateToAvatarStudio = onNavigateToAvatarStudio,
                         onNavigateToStudio = onNavigateToStudio,
+                        onNavigateToPhotoStudio = onNavigateToPhotoStudio,
                         onNavigateToTrends = onNavigateToTrends
                     )
                 }
@@ -1153,7 +1175,9 @@ private fun HeroBannerCard(
     autoTrendEnabled: Boolean,
     featuredSticker: StickerEntity?,
     onPreviewFeaturedSticker: (StickerEntity) -> Unit,
+    onNavigateToAvatarStudio: () -> Unit,
     onNavigateToStudio: () -> Unit,
+    onNavigateToPhotoStudio: () -> Unit,
     onNavigateToTrends: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1305,59 +1329,81 @@ private fun HeroBannerCard(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column {
                     Text(
-                        text = "Real Memes • Real SFX Audio",
-                        style = MaterialTheme.typography.headlineMedium,
+                        text = "Avatars • Real Memes • Original Audio",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                         color = Color.White
                     )
                     Text(
-                        text = "Real meme photos • Live animated FX • 1-click WhatsApp Packs",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "SIGMA OG 1 Avatar Packs • Animated Store • 1-Click WhatsApp",
+                        style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFD5E1EE)
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = onNavigateToStudio,
+                        onClick = onNavigateToAvatarStudio,
                         modifier = Modifier
                             .height(44.dp)
-                            .testTag("hero_ai_studio_btn"),
+                            .testTag("hero_avatar_studio_btn"),
                         shape = RoundedCornerShape(13.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = WhatsAppEmerald,
                             contentColor = Color(0xFF04210F)
                         ),
-                        contentPadding = PaddingValues(horizontal = 14.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.AutoAwesome,
+                            imageVector = Icons.Default.Face,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("AI & Photo", style = MaterialTheme.typography.labelLarge)
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("My Avatar", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
                     }
 
                     OutlinedButton(
-                        onClick = onNavigateToTrends,
+                        onClick = onNavigateToPhotoStudio,
                         modifier = Modifier
                             .height(44.dp)
-                            .testTag("hero_trends_btn"),
+                            .testTag("hero_photo_sticker_btn"),
+                        shape = RoundedCornerShape(13.dp),
+                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = ObsidianBg.copy(alpha = 0.65f),
+                            contentColor = ElectricCyan
+                        ),
+                        contentPadding = PaddingValues(horizontal = 11.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AddPhotoAlternate,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("My Photo", style = MaterialTheme.typography.labelMedium)
+                    }
+
+                    OutlinedButton(
+                        onClick = onNavigateToStudio,
+                        modifier = Modifier
+                            .height(44.dp)
+                            .testTag("hero_ai_studio_btn"),
                         shape = RoundedCornerShape(13.dp),
                         border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.7f)),
                         colors = ButtonDefaults.outlinedButtonColors(
                             containerColor = ObsidianBg.copy(alpha = 0.65f),
                             contentColor = CyberGold
                         ),
-                        contentPadding = PaddingValues(horizontal = 14.dp)
+                        contentPadding = PaddingValues(horizontal = 11.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Radar,
+                            imageVector = Icons.Default.AutoAwesome,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Viral Radar", style = MaterialTheme.typography.labelLarge)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("AI Art", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }

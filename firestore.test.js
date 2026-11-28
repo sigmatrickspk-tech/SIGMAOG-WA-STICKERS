@@ -127,6 +127,52 @@ function validStickerFolderPayload(uid, overrides = {}) {
   };
 }
 
+function validUserProfilePayload(uid, overrides = {}) {
+  const ts = nowDate();
+  return {
+    userId: uid,
+    displayName: 'Hannan Sigma',
+    email: 'user1@example.com',
+    photoUrl: 'https://lh3.googleusercontent.com/a/example',
+    whatsappExportsCount: 4,
+    customStickersCount: 7,
+    savedPacksCount: 5,
+    createdAt: ts,
+    lastLoginAt: ts,
+    ...overrides,
+  };
+}
+
+function validDailyDropPayload(uid, overrides = {}) {
+  const ts = nowDate();
+  return {
+    packName: 'Daily Drop • Nov 28',
+    publisher: 'SigmaOG Auto Studio',
+    category: 'Daily Drop',
+    description: 'Auto-curated real memes & custom stickers synced OTA.',
+    dropDate: '2026-11-28',
+    heatScore: 98,
+    published: true,
+    syncedByUid: uid,
+    stickersJson: '[{"captionTop":"KYA SCENE","captionBottom":"FULL VIBES","imageUrl":"https://i.imgflip.com/1ur9b0.jpg","sfxKey":"VINE_BOOM","emojis":"🔥,😂","accentHex":"#25D366"}]',
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+function validAppReleaseConfigPayload(overrides = {}) {
+  return {
+    latestVersionCode: 2,
+    latestVersionName: '2.0',
+    releaseNotes: 'Auto daily stickers, photo sticker maker, and API failover added!',
+    downloadUrl: 'https://sigmaog-wa-stickers.vercel.app/',
+    forceUpdate: false,
+    updatedAt: nowDate(),
+    ...overrides,
+  };
+}
+
 before(async () => {
   testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,
@@ -163,6 +209,13 @@ test('1. Unauthenticated users cannot read or write any collection', async () =>
   await assertFails(unauthDb.collection('user_interests').doc('user_1').set(validUserInterestPayload('user_1')));
   await assertFails(unauthDb.collection('sticker_folders').doc('fld_123456').get());
   await assertFails(unauthDb.collection('sticker_folders').doc('fld_123456').set(validStickerFolderPayload('user_1')));
+  await assertFails(unauthDb.collection('users').doc('user_1').get());
+  await assertFails(unauthDb.collection('users').doc('user_1').set(validUserProfilePayload('user_1')));
+  await assertFails(unauthDb.collection('daily_drops').doc('drop_2026_11_28').get());
+  await assertFails(unauthDb.collection('daily_drops').where('published', '==', true).get());
+  await assertFails(unauthDb.collection('daily_drops').doc('drop_2026_11_28').set(validDailyDropPayload('anon')));
+  await assertFails(unauthDb.collection('app_config').doc('release').get());
+  await assertFails(unauthDb.collection('app_config').doc('release').set(validAppReleaseConfigPayload()));
 });
 
 test('2. Verified bootstrap admin can create, list all, toggle live/hide, and delete sticker packs', async () => {
@@ -387,5 +440,83 @@ test('11. Sticker folders enforce strict owner-only CRUD, filtered queries, and 
   // Owner can delete their own folder
   await assertSucceeds(folderRef1.delete());
 });
+
+test('12. Users collection enforces owner-only CRUD, admin listing, immutable createdAt, and blocks cross-user access', async () => {
+  const user1Db = testEnv.authenticatedContext('user_1', { email: 'u1@example.com', email_verified: true }).firestore(DATABASE_ID);
+  const user2Db = testEnv.authenticatedContext('user_2', { email: 'u2@example.com', email_verified: true }).firestore(DATABASE_ID);
+  const adminDb = testEnv.authenticatedContext('admin_uid', { email: ADMIN_EMAIL, email_verified: true }).firestore(DATABASE_ID);
+
+  const u1Ref = user1Db.collection('users').doc('user_1');
+  await assertSucceeds(u1Ref.set(validUserProfilePayload('user_1')));
+  await assertSucceeds(u1Ref.get());
+  await assertSucceeds(u1Ref.update({
+    whatsappExportsCount: 5,
+    customStickersCount: 9,
+    lastLoginAt: nowDate(),
+  }));
+
+  // Regular user cannot list all users or read/write another user's profile
+  await assertFails(user1Db.collection('users').get());
+  await assertFails(user2Db.collection('users').doc('user_1').get());
+  await assertFails(user2Db.collection('users').doc('user_1').update({ whatsappExportsCount: 99, lastLoginAt: nowDate() }));
+  await assertFails(user2Db.collection('users').doc('user_2').set(validUserProfilePayload('user_1')));
+
+  // Immutable createdAt, ghost fields, and unsafe photoUrl fail
+  await assertFails(u1Ref.update({ createdAt: new Date(1000), lastLoginAt: nowDate() }));
+  await assertFails(user2Db.collection('users').doc('user_2').set(validUserProfilePayload('user_2', { photoUrl: 'http://insecure.example/a.png' })));
+  await assertFails(user2Db.collection('users').doc('user_2').set(validUserProfilePayload('user_2', { isAdmin: true })));
+
+  // Verified bootstrap admin can list & inspect registered user profiles
+  await assertSucceeds(adminDb.collection('users').get());
+  await assertSucceeds(adminDb.collection('users').doc('user_1').get());
+
+  // Owner can delete their own profile
+  await assertSucceeds(u1Ref.delete());
+});
+
+test('13. Daily drops collection delivers published OTA packs to all signed-in users while enforcing ownership & schema bounds', async () => {
+  const user1Db = testEnv.authenticatedContext('user_1', { email: 'u1@example.com', email_verified: true }).firestore(DATABASE_ID);
+  const user2Db = testEnv.authenticatedContext('user_2', { email: 'u2@example.com', email_verified: true }).firestore(DATABASE_ID);
+  const adminDb = testEnv.authenticatedContext('admin_uid', { email: ADMIN_EMAIL, email_verified: true }).firestore(DATABASE_ID);
+
+  const dropRef = user1Db.collection('daily_drops').doc('drop_2026_11_28_daily');
+  await assertSucceeds(dropRef.set(validDailyDropPayload('user_1')));
+  await assertSucceeds(user2Db.collection('daily_drops').doc('drop_2026_11_28_daily').get());
+  await assertSucceeds(user2Db.collection('daily_drops').where('published', '==', true).get());
+
+  // Owner can update their own drop; another non-admin user cannot tamper or delete
+  await assertSucceeds(dropRef.update({ heatScore: 99, updatedAt: nowDate() }));
+  await assertFails(user2Db.collection('daily_drops').doc('drop_2026_11_28_daily').update({ heatScore: 1, updatedAt: nowDate() }));
+  await assertFails(user2Db.collection('daily_drops').doc('drop_2026_11_28_daily').delete());
+  await assertFails(user2Db.collection('daily_drops').doc('drop_spoof').set(validDailyDropPayload('user_1')));
+  await assertFails(user1Db.collection('daily_drops').doc('drop_ghost').set(validDailyDropPayload('user_1', { id: 'drop_ghost' })));
+  await assertFails(dropRef.update({ createdAt: new Date(1000), updatedAt: nowDate() }));
+
+  // Admin can list all drops (including unpublished), moderate, and delete
+  await assertSucceeds(adminDb.collection('daily_drops').get());
+  await assertSucceeds(adminDb.collection('daily_drops').doc('drop_2026_11_28_daily').update({ published: false, updatedAt: nowDate() }));
+  await assertFails(user2Db.collection('daily_drops').doc('drop_2026_11_28_daily').get());
+  await assertSucceeds(adminDb.collection('daily_drops').doc('drop_2026_11_28_daily').delete());
+});
+
+test('14. App release config allows signed-in users to check updates while restricting writes to verified admins', async () => {
+  const userDb = testEnv.authenticatedContext('user_1', { email: 'u1@example.com', email_verified: true }).firestore(DATABASE_ID);
+  const adminDb = testEnv.authenticatedContext('admin_uid', { email: ADMIN_EMAIL, email_verified: true }).firestore(DATABASE_ID);
+
+  const releaseRef = adminDb.collection('app_config').doc('release');
+  await assertSucceeds(releaseRef.set(validAppReleaseConfigPayload()));
+  await assertSucceeds(userDb.collection('app_config').doc('release').get());
+
+  // Regular users cannot list or modify app release config
+  await assertFails(userDb.collection('app_config').get());
+  await assertFails(userDb.collection('app_config').doc('release').set(validAppReleaseConfigPayload({ latestVersionCode: 99 })));
+  await assertFails(userDb.collection('app_config').doc('release').update({ latestVersionCode: 99, updatedAt: nowDate() }));
+
+  // Non-HTTPS download URL or ghost fields fail even for admin
+  await assertFails(adminDb.collection('app_config').doc('release').set(validAppReleaseConfigPayload({ downloadUrl: 'http://evil.example/app.apk' })));
+  await assertFails(adminDb.collection('app_config').doc('release').set(validAppReleaseConfigPayload({ extraField: 1 })));
+});
+
+
 
 

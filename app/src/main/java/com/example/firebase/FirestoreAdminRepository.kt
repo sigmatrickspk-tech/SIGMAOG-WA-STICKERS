@@ -35,6 +35,10 @@ class FirestoreAdminRepository(context: Context) {
         private const val COL_TRENDING_MEMES = "trending_memes"
         private const val COL_USER_INTERESTS = "user_interests"
         private const val COL_FOLDERS = "sticker_folders"
+        private const val COL_USERS = "users"
+        private const val COL_DAILY_DROPS = "daily_drops"
+        private const val COL_APP_CONFIG = "app_config"
+        private const val DOC_RELEASE_CONFIG = "release"
         private val RULES_HTTPS_REGEX = Regex("^https://[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(/.*)?$")
     }
 
@@ -663,6 +667,248 @@ class FirestoreAdminRepository(context: Context) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+        }
+    }
+
+    // --- Cloud User Profiles (Persistent Accounts) ---
+
+    suspend fun upsertCurrentUserProfile(
+        whatsappExportsCount: Int,
+        customStickersCount: Int,
+        savedPacksCount: Int
+    ): Result<Unit> = runCatching {
+        val user = auth.currentUser ?: return@runCatching
+        val uid = user.uid
+        val path = "$COL_USERS/$uid"
+        val cleanName = (user.displayName?.trim()?.takeIf { it.isNotBlank() }
+            ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+            ?: "SigmaOG User").take(80)
+        val cleanEmail = user.email.orEmpty().trim().take(120)
+        val rawPhoto = user.photoUrl?.toString().orEmpty().trim()
+        val cleanPhoto = if (rawPhoto.length in 10..500 && RULES_HTTPS_REGEX.matches(rawPhoto)) rawPhoto else ""
+
+        try {
+            val docRef = db.collection(COL_USERS).document(uid)
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                val updates = mapOf(
+                    "displayName" to cleanName,
+                    "email" to cleanEmail,
+                    "photoUrl" to cleanPhoto,
+                    "whatsappExportsCount" to whatsappExportsCount.coerceIn(0, 1_000_000),
+                    "customStickersCount" to customStickersCount.coerceIn(0, 1_000_000),
+                    "savedPacksCount" to savedPacksCount.coerceIn(0, 100_000),
+                    "lastLoginAt" to FieldValue.serverTimestamp()
+                )
+                docRef.update(updates).await()
+            } else {
+                val payload = mapOf(
+                    "userId" to uid,
+                    "displayName" to cleanName,
+                    "email" to cleanEmail,
+                    "photoUrl" to cleanPhoto,
+                    "whatsappExportsCount" to whatsappExportsCount.coerceIn(0, 1_000_000),
+                    "customStickersCount" to customStickersCount.coerceIn(0, 1_000_000),
+                    "savedPacksCount" to savedPacksCount.coerceIn(0, 100_000),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "lastLoginAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+        }
+    }
+
+    fun observeAllUsersForAdmin(): Flow<List<CloudUserProfile>> = callbackFlow {
+        if (!isCurrentUserBootstrapAdmin()) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val registration = db.collection(COL_USERS)
+            .limit(100)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val users = snapshot?.documents?.mapNotNull { doc ->
+                    doc.toObject(
+                        CloudUserProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }.orEmpty().sortedByDescending { it.lastLoginAt?.seconds ?: 0L }
+                trySend(users)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    // --- OTA Daily Sticker Drops (Zero-APK-Update Live Packs) ---
+
+    fun observeDailyDrops(isAdminMode: Boolean = false): Flow<List<CloudDailyDrop>> = callbackFlow {
+        if (auth.currentUser == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val base = db.collection(COL_DAILY_DROPS)
+        val query = if (isAdminMode && isCurrentUserBootstrapAdmin()) {
+            base.limit(30)
+        } else {
+            base.whereEqualTo("published", true).limit(20)
+        }
+        val registration = query.addSnapshotListener { snapshot, error ->
+            if (error != null) {
+                close(error)
+                return@addSnapshotListener
+            }
+            val drops = snapshot?.documents?.mapNotNull { doc ->
+                doc.toObject(
+                    CloudDailyDrop::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }.orEmpty().sortedByDescending { it.updatedAt?.seconds ?: 0L }
+            trySend(drops)
+        }
+        awaitClose { registration.remove() }
+    }
+
+    suspend fun publishDailyDrop(
+        dropId: String,
+        packName: String,
+        publisher: String,
+        category: String,
+        description: String,
+        dropDate: String,
+        heatScore: Int,
+        stickersJson: String,
+        published: Boolean = true
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val safeId = sanitizeDocId(dropId)
+        val path = "$COL_DAILY_DROPS/$safeId"
+        val safeJson = stickersJson.trim().ifBlank { "[]" }.take(15_800)
+        val safeName = packName.trim().ifBlank { "Daily Drop" }.take(60)
+        val safePub = publisher.trim().ifBlank { "SigmaOG Auto Studio" }.take(60)
+        val safeCat = category.trim().ifBlank { "Daily Drop" }.take(40)
+        val safeDesc = description.trim().take(240)
+        val safeDate = dropDate.trim().ifBlank { "2026-01-01" }.take(20)
+        val safeHeat = heatScore.coerceIn(0, 100)
+
+        try {
+            val docRef = db.collection(COL_DAILY_DROPS).document(safeId)
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                val ownerUid = existing.getString("syncedByUid")
+                if (ownerUid == uid || checkIsAdmin()) {
+                    docRef.update(
+                        mapOf(
+                            "packName" to safeName,
+                            "publisher" to safePub,
+                            "category" to safeCat,
+                            "description" to safeDesc,
+                            "dropDate" to safeDate,
+                            "heatScore" to safeHeat,
+                            "published" to published,
+                            "stickersJson" to safeJson,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            } else {
+                docRef.set(
+                    mapOf(
+                        "packName" to safeName,
+                        "publisher" to safePub,
+                        "category" to safeCat,
+                        "description" to safeDesc,
+                        "dropDate" to safeDate,
+                        "heatScore" to safeHeat,
+                        "published" to published,
+                        "syncedByUid" to uid,
+                        "stickersJson" to safeJson,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+        }
+    }
+
+    suspend fun deleteDailyDrop(dropId: String): Result<Unit> = runCatching {
+        requireUserId()
+        val safeId = sanitizeDocId(dropId)
+        val path = "$COL_DAILY_DROPS/$safeId"
+        try {
+            db.collection(COL_DAILY_DROPS).document(safeId).delete().await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+        }
+    }
+
+    // --- Auto-Update Pull Release Config (app_config/release) ---
+
+    fun observeAppReleaseConfig(): Flow<CloudAppReleaseConfig?> = callbackFlow {
+        if (auth.currentUser == null) {
+            trySend(null)
+            close()
+            return@callbackFlow
+        }
+        val registration = db.collection(COL_APP_CONFIG)
+            .document(DOC_RELEASE_CONFIG)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val config = if (snapshot != null && snapshot.exists()) {
+                    snapshot.toObject(
+                        CloudAppReleaseConfig::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                } else {
+                    null
+                }
+                trySend(config)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    suspend fun publishAppReleaseConfig(
+        latestVersionCode: Int,
+        latestVersionName: String,
+        releaseNotes: String,
+        downloadUrl: String,
+        forceUpdate: Boolean = false
+    ): Result<Unit> = runCatching {
+        requireUserId()
+        val safeUrl = SecurityUtils.validateSafeHttpsUrl(downloadUrl)
+            ?.takeIf { it.length in 10..500 && RULES_HTTPS_REGEX.matches(it) }
+            ?: "https://sigmaog-wa-stickers.vercel.app/"
+        val path = "$COL_APP_CONFIG/$DOC_RELEASE_CONFIG"
+        val payload = mapOf(
+            "latestVersionCode" to latestVersionCode.coerceIn(1, 999_999),
+            "latestVersionName" to latestVersionName.trim().ifBlank { "2.0" }.take(30),
+            "releaseNotes" to releaseNotes.trim().take(500),
+            "downloadUrl" to safeUrl,
+            "forceUpdate" to forceUpdate,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        try {
+            db.collection(COL_APP_CONFIG).document(DOC_RELEASE_CONFIG).set(payload).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
         }
     }
 

@@ -99,6 +99,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.audio.MemeSoundEffect
+import com.example.audio.RealMemeAudioEngine
 import com.example.data.AudioTrimRange
 import com.example.data.RealInternetMeme
 import com.example.data.StickerAnimationStyle
@@ -139,6 +140,7 @@ fun StickerPreviewDialog(
     onPlayVoice: () -> Unit,
     onStopVoice: () -> Unit,
     onShareSticker: (includeVoice: Boolean) -> Unit,
+    onShareAudioToWhatsApp: (() -> Unit)? = null,
     onCopyPackLink: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
@@ -532,13 +534,17 @@ fun StickerPreviewDialog(
                                 text = if (sticker.voiceAudioPath.isNotBlank()) {
                                     "Custom Audio Clip"
                                 } else {
-                                    "${sfxInfo.displayName} + Voice"
+                                    "Original Meme Audio (No AI Voice)"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = CyberGold
                             )
                             Text(
-                                text = "\"${sticker.voiceText.ifBlank { sticker.captionTop }}\"",
+                                text = if (sticker.voiceAudioPath.isNotBlank()) {
+                                    sticker.captionTop.ifBlank { "Custom Sound" }
+                                } else {
+                                    RealMemeAudioEngine.displayTitleForKey(sticker.soundEffectKey)
+                                },
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = Color.White,
                                 maxLines = 1,
@@ -604,9 +610,38 @@ fun StickerPreviewDialog(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Add to WhatsApp",
+                        text = "Add Pack to WhatsApp (1 Click)",
                         style = MaterialTheme.typography.labelLarge
                     )
+                }
+
+                if (onShareAudioToWhatsApp != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { onShareAudioToWhatsApp() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("preview_send_audio_whatsapp_btn"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.2.dp, HyperMagenta.copy(alpha = 0.8f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = HyperMagenta.copy(alpha = 0.12f),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = null,
+                            tint = CyberGold,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Send Audio Sticker to WhatsApp",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))

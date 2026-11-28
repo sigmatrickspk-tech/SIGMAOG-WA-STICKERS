@@ -66,16 +66,27 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+          # Extract OG1.1.X versionName from app/build.gradle.kts so releases & website floating notifications stay synced
+          APP_VERSION=$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)"/\1/')
+          if [ -z "$APP_VERSION" ]; then
+            APP_VERSION="OG1.1.1"
+          fi
+          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+          echo "Detected Android app versionName: $APP_VERSION"
+
           # Restore google-services.json from repository secret if configured,
           # otherwise generate a structurally valid CI fallback so com.google.gms.google-services
           # generates R.string.default_web_client_id and Kotlin compilation succeeds cleanly.
+          USED_FALLBACK_FIREBASE="false"
           if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
             echo "Restoring app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
             printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
           elif [ ! -f app/google-services.json ]; then
+            USED_FALLBACK_FIREBASE="true"
             echo "Generating CI fallback app/google-services.json so Gradle resources compile cleanly."
             python3 -c 'import json; json.dump({"project_info":{"project_number":"100000000000","project_id":"sigmaog-wa-stickers-ci","storage_bucket":"sigmaog-wa-stickers-ci.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"1:100000000000:android:0000000000000000000000","android_client_info":{"package_name":"com.aistudio.sigmaogstickers.k7m2x9"}},"oauth_client":[{"client_id":"100000000000-cibuildplaceholder.apps.googleusercontent.com","client_type":3}],"api_key":[{"current_key":"AIzaSyCIBuildPlaceholderKeyDoNotUseInProd"}],"services":{"appinvite_service":{"other_platform_oauth_client":[{"client_id":"100000000000-cibuildplaceholder.apps.googleusercontent.com","client_type":3}]}}}],"configuration_version":"1"}, open("app/google-services.json","w"), indent=2)'
           fi
+          echo "USED_FALLBACK_FIREBASE=$USED_FALLBACK_FIREBASE" >> "$GITHUB_ENV"
 
       - name: Build signed Android APK from source
         run: gradle :app:assembleDebug --no-daemon --stacktrace
@@ -97,10 +108,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: SigmaOG WA Stickers (Latest APK)
+          name: SigmaOG WA Stickers ${{ env.APP_VERSION }} (Latest APK)
           body: |
-            ### Direct APK Download (Android)
-            Tap below in Chrome or any Android browser to download and install **SigmaOG WA Stickers**:
+            ### Direct APK Download (Android) — Version ${{ env.APP_VERSION }}
+            Tap below in Chrome or any Android browser to download and install **SigmaOG WA Stickers ${{ env.APP_VERSION }}**:
 
             - **Direct Android APK Download:** https://github.com/${{ github.repository }}/releases/latest/download/SigmaOG-WA-Stickers.apk
             - **Live Companion Website (Vercel):** https://sigmaog-wa-stickers.vercel.app/
@@ -110,7 +121,11 @@ jobs:
 
       - name: Print Direct Download Link in Summary
         run: |
-          echo "## SigmaOG WA Stickers APK Ready" >> "$GITHUB_STEP_SUMMARY"
+          echo "## SigmaOG WA Stickers ${{ env.APP_VERSION }} APK Ready" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "**Direct APK Download Link:**" >> "$GITHUB_STEP_SUMMARY"
           echo "https://github.com/${{ github.repository }}/releases/latest/download/SigmaOG-WA-Stickers.apk" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$USED_FALLBACK_FIREBASE" = "true" ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "> **Warning:** Built with placeholder \`google-services.json\`. Add \`GOOGLE_SERVICES_JSON_BASE64\` and \`DEBUG_KEYSTORE_BASE64\` repository secrets (or export the APK from AI Studio Settings → Generate APK) to enable live Google Sign-In, Firestore sync, and Firebase AI Logic." >> "$GITHUB_STEP_SUMMARY"
+          fi

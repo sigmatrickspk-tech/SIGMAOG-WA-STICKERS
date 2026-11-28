@@ -3,8 +3,122 @@
 
   const STORAGE_FAVS_KEY = "sigmaog_web_favorites_v1";
   const STORAGE_RECENT_KEY = "sigmaog_web_recent_v1";
+  const STORAGE_SEEN_UPDATE_VERSION_KEY = "sigmaog_seen_floating_update_version";
+  const STORAGE_CLAIMED_WEB_PACK_KEY = "sigmaog_web_claimed_pack_v1";
+  const COOKIE_CLAIMED_WEB_PACK_NAME = "sigmaog_claimed_pack";
+  const SITE_APP_VERSION = "OG1.1.2";
+  const PACK_PUBLISHER_BRAND = "made by SIGMA OG 1 \u2022 SigmaOG WA Stickers";
+
+  const WEB_STICKER_PACKS = [
+    {
+      id: "pack_sigmaog1_avatar_emotions",
+      name: "SIGMA OG 1 Avatar \u2022 Emotions",
+      publisher: PACK_PUBLISHER_BRAND,
+      category: "Avatar & Emotions",
+      badgeText: "NEW OG1.1.2",
+      description: "Expressive SIGMA OG 1 chibi avatar stickers covering Funny, Sad Moye, Sigma Boss & Full Hype reactions.",
+      trayFile: "sigmaog_creator_avatar.jpg",
+      stickers: [
+        { file: "sigmaog_creator_avatar.jpg", captionTop: "HAHA FULL FUNNY", captionBottom: "PET DARD HO GAYA", emotionBadge: "FUNNY LAUGH", accentColor: "#25D366", sfxKey: "rimshot", sfxLabel: "Ba-Dum-Tss" },
+        { file: "sigmaog_creator_avatar.jpg", captionTop: "MOYE MOYE", captionBottom: "DIL TOOT GAYA", emotionBadge: "SAD MOOD", accentColor: "#00E5FF", sfxKey: "sad_moye", sfxLabel: "Sad Moye" },
+        { file: "sigmaog_creator_avatar.jpg", captionTop: "SIGMA OG 1", captionBottom: "ATTITUDE LEVEL MAX", emotionBadge: "BOSS MODE", accentColor: "#FFB300", sfxKey: "vine_boom", sfxLabel: "Vine Boom" },
+        { file: "sigmaog_creator_avatar.jpg", captionTop: "FULL FIRE HYPE", captionBottom: "SCENE ON HAI BRO", emotionBadge: "HYPE ACTION", accentColor: "#FF3B8D", sfxKey: "airhorn", sfxLabel: "Airhorn Hype" }
+      ]
+    },
+    {
+      id: "pack_real_desi_memes",
+      name: "Real Desi Memes Vol. 1",
+      publisher: PACK_PUBLISHER_BRAND,
+      category: "Desi Viral",
+      badgeText: "MOST POPULAR",
+      description: "Classic viral Desi chat reactions with Vine Boom, Bruh, Sad Moye & Ba-Dum-Tss meme vibes.",
+      trayFile: "meme_smug_sigma_1795778957265.jpg",
+      stickers: [
+        { file: "meme_smug_sigma_1795778957265.jpg", captionTop: "SIGMA MODE", captionBottom: "NO REPLY ONLY ATTITUDE", sfxKey: "vine_boom", sfxLabel: "Vine Boom" },
+        { file: "meme_shocked_bro_1795778955452.jpg", captionTop: "KYA BOLTI PUBLIC", captionBottom: "FULL SHOCK HO GAYA", sfxKey: "bruh", sfxLabel: "Bruh Drop" },
+        { file: "meme_sad_moye_1795778958472.jpg", captionTop: "MOYE MOYE", captionBottom: "SEEN PE CHHOD DIYA", sfxKey: "sad_moye", sfxLabel: "Sad Moye" },
+        { file: "meme_laughing_roast_1795778959721.jpg", captionTop: "BHAI ROAST HO GAYA", captionBottom: "EMOTIONAL DAMAGE", sfxKey: "rimshot", sfxLabel: "Ba-Dum-Tss" }
+      ]
+    },
+    {
+      id: "pack_sigmaog_roast",
+      name: "Sigma Roast Factory",
+      publisher: PACK_PUBLISHER_BRAND,
+      category: "Savage Roast",
+      badgeText: "SAVAGE PACK",
+      description: "Savage group-chat comebacks, emotional damage roasts, and month-end wallet reality checks.",
+      trayFile: "img_pack_sigma_roast_1795769907118.jpg",
+      stickers: [
+        { file: "img_pack_sigma_roast_1795769907118.jpg", captionTop: "ROAST READY", captionBottom: "KOI BACH NAHI SAKTA", sfxKey: "vine_boom", sfxLabel: "Vine Boom" },
+        { file: "meme_laughing_roast_1795778959721.jpg", captionTop: "FULL BEIZZATI", captionBottom: "GROUP LEFT KAR DE", sfxKey: "rimshot", sfxLabel: "Ba-Dum-Tss" },
+        { file: "meme_paisa_barbaad_1795779026934.jpg", captionTop: "PAISA BARBAAD", captionBottom: "ZERO BALANCE BRO", sfxKey: "scratch", sfxLabel: "Record Scratch" },
+        { file: "meme_smug_sigma_1795778957265.jpg", captionTop: "EXCUSE ME BRO", captionBottom: "LEVEL DEKH APNA", sfxKey: "dun_dun", sfxLabel: "Dramatic Sting" }
+      ]
+    },
+    {
+      id: "pack_scene_kya_hai",
+      name: "Chai Vibes & Desi Swag",
+      publisher: PACK_PUBLISHER_BRAND,
+      category: "Chill & Food",
+      badgeText: "DESI CHILL",
+      description: "Chai pe charcha, biryani priorities, and late-night hangouts with your squad.",
+      trayFile: "img_pack_chai_vibes_1795769906084.jpg",
+      stickers: [
+        { file: "img_pack_chai_vibes_1795769906084.jpg", captionTop: "SCENE KYA HAI", captionBottom: "CHAI PE MILTE HAIN", sfxKey: "airhorn", sfxLabel: "Airhorn Hype" },
+        { file: "meme_chai_uncle_1795778960553.jpg", captionTop: "CHAI PE CHARCHA", captionBottom: "SUBAH HO GAYI BRO", sfxKey: "bruh", sfxLabel: "Bruh Drop" },
+        { file: "meme_biryani_boss_1795778997048.jpg", captionTop: "BIRYANI FIRST", captionBottom: "BAKI BAAD MEIN", sfxKey: "dun_dun", sfxLabel: "Dramatic Sting" },
+        { file: "meme_shocked_bro_1795778955452.jpg", captionTop: "BILL KAUN DEGA", captionBottom: "MERA WALLET GHAR PE HAI", sfxKey: "scratch", sfxLabel: "Record Scratch" }
+      ]
+    },
+    {
+      id: "pack_kya_bolti_public",
+      name: "Street Hype & Cricket Mania",
+      publisher: PACK_PUBLISHER_BRAND,
+      category: "Cricket & Hype",
+      badgeText: "MATCH DAY",
+      description: "Stadium sixer hype, match-day celebrations, and street-swagger stickers for cricket groups.",
+      trayFile: "img_pack_street_hype_1795769905113.jpg",
+      stickers: [
+        { file: "img_pack_street_hype_1795769905113.jpg", captionTop: "KYA BOLTI PUBLIC", captionBottom: "FULL HYPE MODE", sfxKey: "airhorn", sfxLabel: "Stadium Airhorn" },
+        { file: "meme_cricket_hype_1795778964339.jpg", captionTop: "OUT OF THE PARK", captionBottom: "SIXER MOMENT", sfxKey: "airhorn", sfxLabel: "Stadium Airhorn" },
+        { file: "meme_laughing_roast_1795778959721.jpg", captionTop: "CATCH CHHOD DIYA", captionBottom: "MATCH HAAR GAYE", sfxKey: "rimshot", sfxLabel: "Ba-Dum-Tss" },
+        { file: "meme_smug_sigma_1795778957265.jpg", captionTop: "KING ENTRY", captionBottom: "GAME OVER BOSS", sfxKey: "vine_boom", sfxLabel: "Vine Boom" }
+      ]
+    },
+    {
+      id: "pack_sad_month_end",
+      name: "Broke Month-End & Sad Moye",
+      publisher: PACK_PUBLISHER_BRAND,
+      category: "Relatable Pain",
+      badgeText: "RELATABLE",
+      description: "Empty pockets, blue-ticked messages, and dramatic Sad Moye reactions when salary hasn't hit yet.",
+      trayFile: "meme_paisa_barbaad_1795779026934.jpg",
+      stickers: [
+        { file: "meme_paisa_barbaad_1795779026934.jpg", captionTop: "PAISA BARBAAD", captionBottom: "MONTH END VIBES", sfxKey: "scratch", sfxLabel: "Record Scratch" },
+        { file: "meme_sad_moye_1795778958472.jpg", captionTop: "SEEN & IGNORED", captionBottom: "MOYE MOYE AGAIN", sfxKey: "sad_moye", sfxLabel: "Sad Moye" },
+        { file: "meme_chai_uncle_1795778960553.jpg", captionTop: "UDHAAR CHAHIYE", captionBottom: "KAL PAKKA WAPAS", sfxKey: "bruh", sfxLabel: "Bruh Drop" },
+        { file: "meme_biryani_boss_1795778997048.jpg", captionTop: "FREE KHANA MILA", captionBottom: "MOOD INSTANT HAPPY", sfxKey: "vine_boom", sfxLabel: "Vine Boom" }
+      ]
+    }
+  ];
 
   const STICKERS = [
+    {
+      id: "stk_sigmaog1_avatar_lead",
+      packId: "pack_sigmaog1_avatar_emotions",
+      packName: "SIGMA OG 1 Avatar \u2022 Emotions",
+      captionTop: "SIGMA OG 1",
+      captionBottom: "EMOTIONS & ACTIONS PACK",
+      category: "trending",
+      trending: true,
+      animated: true,
+      voiced: true,
+      animClass: "anim-bounce",
+      animLabel: "Animated WebP",
+      sfxKey: "vine_boom",
+      sfxLabel: "Original Vine Boom",
+      file: "sigmaog_creator_avatar.jpg"
+    },
     {
       id: "stk_sigma_boss",
       packId: "pack_real_desi_memes",
@@ -141,17 +255,17 @@
 
   const PROMO_SLIDES = [
     {
-      badge: "ANDROID APK READY",
-      title: "Download SigmaOG WA Stickers — 1-Click WhatsApp Export",
-      subtitle: "Photorealistic Desi memes, real audio SFX, live internet memes, and offline sticker packs.",
+      badge: "UPDATE " + SITE_APP_VERSION,
+      title: "SigmaOG WA Stickers " + SITE_APP_VERSION + " — Avatars & Animated Packs",
+      subtitle: "SIGMA OG 1 emotion & animated avatars, Face-to-Avatar pack maker, daily animated internet drops & original meme audios.",
       ctaText: "Download APK",
       href: DIRECT_APK_URL,
       isDirectApk: true
     },
     {
-      badge: "NEW IN APP",
-      title: "Email & Password + Quick CAPTCHA Login (Zero OTP)",
-      subtitle: "Sign in with Google for cloud sync or create an instant Email & Password account with a fun math CAPTCHA.",
+      badge: "NEW IN " + SITE_APP_VERSION,
+      title: "Custom Face-to-Avatar Sticker Pack Maker",
+      subtitle: "Upload your selfie, confirm your clean cartoon avatar, pick emotion & action templates, and add to WhatsApp in 1 click.",
       ctaText: "Explore Features",
       href: "#features"
     },
@@ -169,6 +283,9 @@
   let favorites = loadStringSet(STORAGE_FAVS_KEY);
   let recentIds = loadStringList(STORAGE_RECENT_KEY);
   let currentModalSticker = null;
+  let currentModalPack = null;
+  let claimedWebPackId = "";
+  let isExportingWebPack = false;
   let editorScale = 1.0;
   let editorText = "";
   let editorColor = "#FFFFFF";
@@ -260,6 +377,144 @@
     }, 2600);
   }
 
+  let activePublishedVersion = SITE_APP_VERSION;
+
+  function parseOgVersionParts(raw) {
+    const cleaned = String(raw || "").trim().replace(/^(?:OG|v)/i, "");
+    return cleaned.split(".").map((part) => {
+      const m = part.match(/\d+/);
+      return m ? parseInt(m[0], 10) : 0;
+    });
+  }
+
+  function compareOgVersions(a, b) {
+    const pa = parseOgVersionParts(a);
+    const pb = parseOgVersionParts(b);
+    const len = Math.max(pa.length, pb.length);
+    for (let i = 0; i < len; i++) {
+      const diff = (pa[i] || 0) - (pb[i] || 0);
+      if (diff !== 0) return diff;
+    }
+    return 0;
+  }
+
+  function extractOgVersionFromRelease(release) {
+    if (!release || typeof release !== "object") return null;
+    const sources = [release.name, release.tag_name, release.body];
+    for (const src of sources) {
+      if (typeof src !== "string") continue;
+      const match = src.match(/\b(OG\d+(?:\.\d+)+)\b/i);
+      if (match && match[1]) {
+        return match[1].toUpperCase();
+      }
+    }
+    return null;
+  }
+
+  function showFloatingUpdateCard(versionLabel) {
+    const card = document.getElementById("floatingUpdateNotif");
+    const pill = document.getElementById("floatingUpdateReopenPill");
+    if (!card) return;
+    if (pill) pill.classList.add("hidden");
+    card.classList.remove("hidden");
+    requestAnimationFrame(() => card.classList.add("visible"));
+    activePublishedVersion = versionLabel;
+  }
+
+  function dismissFloatingUpdateCard(rememberVersion) {
+    const card = document.getElementById("floatingUpdateNotif");
+    const pill = document.getElementById("floatingUpdateReopenPill");
+    if (!card) return;
+    card.classList.remove("visible");
+    clearTimeout(card._hideTimer);
+    card._hideTimer = setTimeout(() => {
+      card.classList.add("hidden");
+    }, 240);
+    if (rememberVersion) {
+      try {
+        localStorage.setItem(STORAGE_SEEN_UPDATE_VERSION_KEY, activePublishedVersion);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    if (pill) pill.classList.remove("hidden");
+  }
+
+  function applyLiveVersionToPage(versionLabel, forcePopupIfUnseen) {
+    const normalized = String(versionLabel || SITE_APP_VERSION).trim().toUpperCase();
+    activePublishedVersion = normalized;
+
+    PROMO_SLIDES[0].badge = "UPDATE " + normalized;
+    PROMO_SLIDES[0].title = "SigmaOG WA Stickers " + normalized + " — 1-Click WhatsApp Export";
+
+    const heroPill = document.getElementById("heroVersionPillText");
+    if (heroPill) {
+      heroPill.textContent = "Version " + normalized + " Live \u2022 Interactive Sticker Preview";
+    }
+    const badgeEl = document.getElementById("floatingUpdateBadge");
+    if (badgeEl) {
+      badgeEl.textContent = "NEW UPDATE \u2022 " + normalized;
+    }
+    const titleEl = document.getElementById("floatingUpdateTitle");
+    if (titleEl) {
+      titleEl.textContent = "SigmaOG WA Stickers " + normalized + " Released!";
+    }
+    const dlBtn = document.getElementById("floatingUpdateDownloadBtn");
+    if (dlBtn) {
+      dlBtn.textContent = "Download " + normalized + " APK";
+    }
+    const pillText = document.getElementById("floatingUpdatePillText");
+    if (pillText) {
+      pillText.textContent = normalized + " Update Live";
+    }
+    const apkGateLabel = document.getElementById("apkGateDownloadLabel");
+    if (apkGateLabel) {
+      apkGateLabel.textContent = "Download SigmaOG " + normalized + " APK";
+    }
+    const carouselBadge = document.getElementById("carouselBadge");
+    const carouselTitle = document.getElementById("carouselTitle");
+    if (slideIndex === 0 && carouselBadge && carouselTitle) {
+      carouselBadge.textContent = PROMO_SLIDES[0].badge;
+      carouselTitle.textContent = PROMO_SLIDES[0].title;
+    }
+
+    if (forcePopupIfUnseen) {
+      let seenVersion = "";
+      try {
+        seenVersion = localStorage.getItem(STORAGE_SEEN_UPDATE_VERSION_KEY) || "";
+      } catch {
+        seenVersion = "";
+      }
+      if (seenVersion !== normalized) {
+        showFloatingUpdateCard(normalized);
+      } else {
+        const pill = document.getElementById("floatingUpdateReopenPill");
+        if (pill) pill.classList.remove("hidden");
+      }
+    }
+  }
+
+  function initFloatingUpdateNotification() {
+    const closeBtn = document.getElementById("floatingUpdateCloseBtn");
+    const laterBtn = document.getElementById("floatingUpdateLaterBtn");
+    const reopenPill = document.getElementById("floatingUpdateReopenPill");
+
+    if (closeBtn) {
+      closeBtn.addEventListener("click", () => dismissFloatingUpdateCard(true));
+    }
+    if (laterBtn) {
+      laterBtn.addEventListener("click", () => dismissFloatingUpdateCard(true));
+    }
+    if (reopenPill) {
+      reopenPill.addEventListener("click", () => showFloatingUpdateCard(activePublishedVersion));
+    }
+
+    // Pop the floating update notification for the current site version (OG1.1.1 -> OG1.1.2 -> ...)
+    setTimeout(() => {
+      applyLiveVersionToPage(activePublishedVersion, true);
+    }, 650);
+  }
+
   // Wire all Download APK buttons directly to the verified GitHub Releases APK so download starts immediately
   function setupApkDownloadLinks() {
     const caption = document.getElementById("apkLinkCaption");
@@ -280,17 +535,23 @@
 
     buttons.forEach((btn) => {
       btn.addEventListener("click", () => {
-        showToast("Starting SigmaOG-WA-Stickers.apk download...");
+        showToast("Starting SigmaOG-WA-Stickers " + activePublishedVersion + " APK download...");
       });
     });
 
-    // Optional live metadata refresh (file size & asset URL). Never overwrite working APK link if API is rate-limited.
+    // Live metadata refresh (file size, asset URL & latest OG1.1.X release version). Never overwrite working APK link if API is rate-limited.
     fetch("https://api.github.com/repos/" + REPO_SLUG + "/releases/latest", {
       headers: { Accept: "application/vnd.github+json" }
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((release) => {
-        const apkAsset = release && Array.isArray(release.assets)
+        if (!release) return;
+        const detectedVersion = extractOgVersionFromRelease(release);
+        if (detectedVersion && compareOgVersions(detectedVersion, activePublishedVersion) > 0) {
+          applyLiveVersionToPage(detectedVersion, true);
+        }
+
+        const apkAsset = Array.isArray(release.assets)
           ? release.assets.find((a) => typeof a.name === "string" && a.name.toLowerCase().endsWith(".apk"))
           : null;
 
@@ -298,7 +559,7 @@
           applyDirectApkHref(apkAsset.browser_download_url);
           const mb = typeof apkAsset.size === "number" ? (apkAsset.size / (1024 * 1024)).toFixed(1) : "37.8";
           if (caption) {
-            caption.textContent = "Verified signed Android APK (" + mb + " MB) • Instant 1-tap download";
+            caption.textContent = "Verified signed Android APK • " + activePublishedVersion + " (" + mb + " MB) • Instant 1-tap download";
           }
         }
       })
@@ -779,6 +1040,32 @@
       ctx.fillStyle = editorColor;
       ctx.fillText(cleanText, size / 2, y, size - 48);
     }
+
+    drawSigmaWatermarkOnCanvas(ctx, size);
+  }
+
+  function drawSigmaWatermarkOnCanvas(ctx, size) {
+    const tag = "made by SIGMAOG1";
+    ctx.save();
+    ctx.font = "800 18px 'Outfit', system-ui, sans-serif";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "bottom";
+    const metrics = ctx.measureText(tag);
+    const padX = 10;
+    const pillH = 26;
+    const pillW = metrics.width + padX * 2;
+    const rx = size - 16 - pillW;
+    const ry = size - 14 - pillH;
+    ctx.fillStyle = "rgba(8, 12, 16, 0.72)";
+    ctx.beginPath();
+    ctx.roundRect(rx, ry, pillW, pillH, 10);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(37, 211, 102, 0.65)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = "#25D366";
+    ctx.fillText(tag, size - 16 - padX, size - 18);
+    ctx.restore();
   }
 
   function renderStickerPreviewBlob(stk) {
@@ -821,6 +1108,7 @@
 
         drawCaption(stk.captionTop, 64, "#FFFFFF");
         drawCaption(stk.captionBottom, size - 64, "#FFB300");
+        drawSigmaWatermarkOnCanvas(ctx, size);
 
         canvas.toBlob((blob) => resolve(blob || null), "image/png");
       } catch {
@@ -1287,6 +1575,821 @@
     document.getElementById("refreshLiveMemesBtn").addEventListener("click", loadLiveInternetMemes);
   }
 
+  // =========================================================================
+  // 6-PACK WEBSITE SHOWCASE + REAL 1-PACK WHATSAPP EXPORT + APK DOWNLOAD GATE
+  // =========================================================================
+  function readCookieValue(name) {
+    try {
+      const prefix = name + "=";
+      const parts = (document.cookie || "").split(";");
+      for (let i = 0; i < parts.length; i++) {
+        const item = parts[i].trim();
+        if (item.startsWith(prefix)) {
+          return decodeURIComponent(item.slice(prefix.length));
+        }
+      }
+    } catch {
+      // Ignore cookie read error
+    }
+    return "";
+  }
+
+  function loadClaimedWebPackId() {
+    let id = "";
+    try {
+      id = (localStorage.getItem(STORAGE_CLAIMED_WEB_PACK_KEY) || "").trim();
+    } catch {
+      id = "";
+    }
+    if (!id) {
+      id = readCookieValue(COOKIE_CLAIMED_WEB_PACK_NAME).trim();
+    }
+    if (id && WEB_STICKER_PACKS.some((p) => p.id === id)) {
+      claimedWebPackId = id;
+      // Keep both storages synced
+      try {
+        localStorage.setItem(STORAGE_CLAIMED_WEB_PACK_KEY, id);
+      } catch {
+        // Ignore
+      }
+      return id;
+    }
+    claimedWebPackId = "";
+    return "";
+  }
+
+  function saveClaimedWebPackId(packId) {
+    claimedWebPackId = packId;
+    try {
+      localStorage.setItem(STORAGE_CLAIMED_WEB_PACK_KEY, packId);
+    } catch {
+      // Ignore storage errors
+    }
+    try {
+      const maxAge = 60 * 60 * 24 * 365;
+      document.cookie =
+        COOKIE_CLAIMED_WEB_PACK_NAME +
+        "=" +
+        encodeURIComponent(packId) +
+        "; max-age=" +
+        maxAge +
+        "; path=/; SameSite=Lax";
+    } catch {
+      // Ignore cookie errors
+    }
+  }
+
+  function isPackLockedByWebLimit(packId) {
+    return Boolean(claimedWebPackId && claimedWebPackId !== packId);
+  }
+
+  function getPackById(packId) {
+    return WEB_STICKER_PACKS.find((p) => p.id === packId) || null;
+  }
+
+  function updateWebPackQuotaUI() {
+    const bar = document.getElementById("webPackQuotaBar");
+    const pill = document.getElementById("webPackQuotaPill");
+    const text = document.getElementById("webPackQuotaText");
+    const apkBtn = document.getElementById("webPackQuotaApkBtn");
+    if (!bar || !pill || !text) return;
+
+    if (!claimedWebPackId) {
+      bar.classList.remove("quota-exhausted");
+      pill.className = "quota-pill quota-open";
+      pill.textContent = "1 / 1 FREE WEB PACK AVAILABLE";
+      text.textContent = "Choose any 1 of the 6 packs below to add to WhatsApp directly from the website.";
+      if (apkBtn) apkBtn.classList.add("hidden");
+    } else {
+      const claimedPack = getPackById(claimedWebPackId);
+      const packName = claimedPack ? claimedPack.name : "1 Pack";
+      bar.classList.add("quota-exhausted");
+      pill.className = "quota-pill quota-locked";
+      pill.textContent = "1 / 1 FREE WEB PACK USED";
+      text.textContent = "Added '" + packName + "'! Download the Android APK to unlock the other 5+ packs & daily drops.";
+      if (apkBtn) apkBtn.classList.remove("hidden");
+    }
+  }
+
+  function renderWebPacksGrid() {
+    const grid = document.getElementById("webPacksGrid");
+    if (!grid) return;
+    grid.textContent = "";
+    updateWebPackQuotaUI();
+
+    WEB_STICKER_PACKS.forEach((pack) => {
+      const isClaimed = claimedWebPackId === pack.id;
+      const isLocked = isPackLockedByWebLimit(pack.id);
+
+      const card = document.createElement("article");
+      card.className = "pack-card" + (isClaimed ? " pack-claimed" : "") + (isLocked ? " pack-locked" : "");
+
+      // Header Row
+      const topRow = document.createElement("div");
+      topRow.className = "pack-card-top";
+
+      const titleCol = document.createElement("div");
+      const titleEl = document.createElement("h3");
+      titleEl.className = "pack-card-title";
+      titleEl.textContent = pack.name;
+
+      const pubEl = document.createElement("div");
+      pubEl.className = "pack-card-pub";
+      pubEl.textContent = pack.publisher;
+      titleCol.append(titleEl, pubEl);
+
+      const statusPill = document.createElement("span");
+      if (isClaimed) {
+        statusPill.className = "pack-status-pill pill-added";
+        statusPill.textContent = "ADDED \u2713";
+      } else if (isLocked) {
+        statusPill.className = "pack-status-pill pill-apk-lock";
+        statusPill.textContent = "APK REQUIRED";
+      } else {
+        statusPill.className = "pack-status-pill pill-free";
+        statusPill.textContent = pack.badgeText || "FREE WEB PACK";
+      }
+      topRow.append(titleCol, statusPill);
+
+      // 4-Sticker Preview Strip
+      const strip = document.createElement("div");
+      strip.className = "pack-preview-strip";
+      strip.setAttribute("role", "button");
+      strip.tabIndex = 0;
+      strip.setAttribute("aria-label", "Preview " + pack.name + " sticker pack");
+      strip.addEventListener("click", () => openPackPreviewModal(pack));
+      strip.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openPackPreviewModal(pack);
+        }
+      });
+
+      pack.stickers.slice(0, 4).forEach((stk) => {
+        const tile = document.createElement("div");
+        tile.className = "pack-mini-tile";
+
+        const img = document.createElement("img");
+        img.alt = stk.captionTop;
+        img.loading = "lazy";
+        bindAssetFallback(img, stk.file);
+
+        const badge = document.createElement("span");
+        badge.className = "pack-mini-badge";
+        badge.textContent = stk.emotionBadge || stk.captionTop;
+
+        tile.append(img, badge);
+        strip.appendChild(tile);
+      });
+
+      // Meta Row
+      const metaRow = document.createElement("div");
+      metaRow.className = "pack-card-meta-row";
+
+      const tagSpan = document.createElement("span");
+      tagSpan.className = "pack-card-tag";
+      tagSpan.textContent = pack.category + " \u2022 " + pack.stickers.length + " Stickers";
+
+      const fmtSpan = document.createElement("span");
+      fmtSpan.textContent = "512\u00d7512 WebP";
+      metaRow.append(tagSpan, fmtSpan);
+
+      // Action Buttons
+      const actionsRow = document.createElement("div");
+      actionsRow.className = "pack-card-actions";
+
+      const previewBtn = document.createElement("button");
+      previewBtn.type = "button";
+      previewBtn.className = "btn btn-outline btn-sm";
+      previewBtn.textContent = "Preview";
+      previewBtn.addEventListener("click", () => openPackPreviewModal(pack));
+
+      const actionBtn = document.createElement("button");
+      actionBtn.type = "button";
+      if (isLocked) {
+        actionBtn.className = "btn btn-locked-apk btn-sm pack-primary-btn";
+        actionBtn.textContent = "Unlock with APK";
+        actionBtn.addEventListener("click", () => openApkGateModal(pack));
+      } else if (isClaimed) {
+        actionBtn.className = "btn btn-whatsapp btn-sm pack-primary-btn";
+        actionBtn.textContent = "Add Again to WhatsApp";
+        actionBtn.addEventListener("click", () => {
+          openPackPreviewModal(pack);
+          exportWebPackToWhatsApp(pack, "whatsapp", document.getElementById("packModalAddBtn"));
+        });
+      } else {
+        actionBtn.className = "btn btn-whatsapp btn-sm pack-primary-btn";
+        actionBtn.textContent = "Add to WhatsApp";
+        actionBtn.addEventListener("click", () => {
+          openPackPreviewModal(pack);
+          exportWebPackToWhatsApp(pack, "whatsapp", document.getElementById("packModalAddBtn"));
+        });
+      }
+
+      actionsRow.append(previewBtn, actionBtn);
+      card.append(topRow, strip, metaRow, actionsRow);
+      grid.appendChild(card);
+    });
+  }
+
+  function setPackProgress(percent, statusText) {
+    const box = document.getElementById("packProgressBox");
+    const fill = document.getElementById("packProgressFill");
+    const pctEl = document.getElementById("packProgressPct");
+    const thumb = document.getElementById("packFaceThumb");
+    const label = document.getElementById("packProgressLabel");
+    if (box) box.classList.remove("hidden");
+    const clamped = Math.max(0, Math.min(100, percent));
+    if (fill) fill.style.width = clamped + "%";
+    if (pctEl) pctEl.textContent = Math.round(clamped) + "%";
+    if (thumb) thumb.style.left = "calc(" + clamped + "% - " + (clamped * 0.36).toFixed(2) + "px)";
+    if (label && statusText) label.textContent = statusText;
+  }
+
+  function openPackPreviewModal(pack) {
+    currentModalPack = pack;
+    const isClaimed = claimedWebPackId === pack.id;
+    const isLocked = isPackLockedByWebLimit(pack.id);
+
+    const badgeEl = document.getElementById("packModalBadge");
+    const titleEl = document.getElementById("packModalTitle");
+    const pubEl = document.getElementById("packModalPublisher");
+    const descEl = document.getElementById("packModalDesc");
+    const gridEl = document.getElementById("packModalStickerGrid");
+    const progressBox = document.getElementById("packProgressBox");
+    const addBtn = document.getElementById("packModalAddBtn");
+    const addBtnLabel = document.getElementById("packModalAddBtnLabel");
+    const dlFileBtn = document.getElementById("packModalDownloadFileBtn");
+    const footnote = document.getElementById("packModalFootnote");
+
+    if (badgeEl) {
+      badgeEl.textContent = isClaimed
+        ? "YOUR FREE WEB PACK \u2713"
+        : isLocked
+          ? "LOCKED \u2022 APK REQUIRED"
+          : "FREE WEB PACK (1 / 1 AVAILABLE)";
+    }
+    if (titleEl) titleEl.textContent = pack.name;
+    if (pubEl) pubEl.textContent = pack.publisher;
+    if (descEl) descEl.textContent = pack.description;
+    if (progressBox) progressBox.classList.add("hidden");
+
+    if (addBtn && addBtnLabel) {
+      addBtn.disabled = false;
+      if (isLocked) {
+        addBtn.className = "btn btn-locked-apk btn-lg btn-full";
+        addBtnLabel.textContent = "Download APK to Unlock This Pack";
+      } else if (isClaimed) {
+        addBtn.className = "btn btn-whatsapp btn-lg btn-full";
+        addBtnLabel.textContent = "Re-Export Pack to WhatsApp";
+      } else {
+        addBtn.className = "btn btn-whatsapp btn-lg btn-full";
+        addBtnLabel.textContent = "Add Pack to WhatsApp (1 Free Web Pack)";
+      }
+    }
+
+    if (dlFileBtn) {
+      dlFileBtn.disabled = false;
+      dlFileBtn.textContent = isLocked ? "APK Required for File" : "Save .wastickers File";
+    }
+
+    if (footnote) {
+      footnote.textContent = isLocked
+        ? "You already used your 1 free web pack. Download the Android APK to unlock all packs and daily auto-drops."
+        : "Exports real 512\u00d7512 WebP stickers + .wastickers pack bundle straight to WhatsApp with 'made by SIGMAOG1' branding.";
+    }
+
+    if (gridEl) {
+      gridEl.textContent = "";
+      pack.stickers.forEach((stk) => {
+        const tile = document.createElement("div");
+        tile.className = "pack-modal-tile";
+        tile.setAttribute("role", "button");
+        tile.tabIndex = 0;
+        tile.addEventListener("click", () => {
+          playMemeSfx(stk.sfxKey);
+          showToast("Playing " + stk.sfxLabel + " \u2022 " + stk.captionTop);
+        });
+
+        const art = document.createElement("div");
+        art.className = "pack-modal-tile-art";
+
+        const img = document.createElement("img");
+        img.alt = stk.captionTop;
+        bindAssetFallback(img, stk.file);
+
+        const capTop = document.createElement("div");
+        capTop.className = "sticker-caption-top";
+        capTop.textContent = stk.captionTop;
+
+        const capBottom = document.createElement("div");
+        capBottom.className = "sticker-caption-bottom";
+        capBottom.textContent = stk.captionBottom;
+
+        art.append(img, capTop, capBottom);
+
+        const row = document.createElement("div");
+        row.className = "pack-modal-tile-label";
+
+        const leftTxt = document.createElement("span");
+        leftTxt.textContent = stk.emotionBadge || stk.captionTop;
+
+        const rightSfx = document.createElement("span");
+        rightSfx.className = "pack-modal-tile-sfx";
+        rightSfx.textContent = "\u25b6 " + stk.sfxLabel;
+
+        row.append(leftTxt, rightSfx);
+        tile.append(art, row);
+        gridEl.appendChild(tile);
+      });
+    }
+
+    const modalEl = document.getElementById("packPreviewModal");
+    if (!modalEl) return;
+    clearTimeout(modalEl._closeTimer);
+    modalEl.classList.remove("hidden");
+    requestAnimationFrame(() => modalEl.classList.add("modal-visible"));
+    document.body.classList.add("modal-open");
+  }
+
+  function closePackPreviewModal() {
+    const modalEl = document.getElementById("packPreviewModal");
+    if (!modalEl) return;
+    modalEl.classList.remove("modal-visible");
+    document.body.classList.remove("modal-open");
+    currentModalPack = null;
+    clearTimeout(modalEl._closeTimer);
+    modalEl._closeTimer = setTimeout(() => {
+      modalEl.classList.add("hidden");
+    }, 220);
+  }
+
+  function openApkGateModal(requestedPack) {
+    closePackPreviewModal();
+    const claimedPack = getPackById(claimedWebPackId);
+    const claimedName = claimedPack ? claimedPack.name : "your free pack";
+    const reqName = requestedPack ? requestedPack.name : "more sticker packs";
+
+    const msgEl = document.getElementById("apkGateMessage");
+    if (msgEl) {
+      msgEl.textContent =
+        "You already added '" +
+        claimedName +
+        "' to WhatsApp from the website (1 free web pack limit). Download the SigmaOG WA Stickers " +
+        activePublishedVersion +
+        " Android APK to unlock '" +
+        reqName +
+        "' and all unlimited packs!";
+    }
+    const dlLabel = document.getElementById("apkGateDownloadLabel");
+    if (dlLabel) {
+      dlLabel.textContent = "Download SigmaOG " + activePublishedVersion + " APK";
+    }
+
+    const modalEl = document.getElementById("apkGateModal");
+    if (!modalEl) return;
+    clearTimeout(modalEl._closeTimer);
+    modalEl.classList.remove("hidden");
+    requestAnimationFrame(() => modalEl.classList.add("modal-visible"));
+    document.body.classList.add("modal-open");
+  }
+
+  function closeApkGateModal() {
+    const modalEl = document.getElementById("apkGateModal");
+    if (!modalEl) return;
+    modalEl.classList.remove("modal-visible");
+    document.body.classList.remove("modal-open");
+    clearTimeout(modalEl._closeTimer);
+    modalEl._closeTimer = setTimeout(() => {
+      modalEl.classList.add("hidden");
+    }, 220);
+  }
+
+  // Pure-JS Image loader with primary + fallback path
+  function loadLocalAssetImage(fileName) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      let triedFallback = false;
+      img.onload = () => resolve(img);
+      img.onerror = () => {
+        if (!triedFallback) {
+          triedFallback = true;
+          img.src = "../app/src/main/res/drawable/" + fileName;
+        } else {
+          resolve(null);
+        }
+      };
+      img.src = "assets/" + fileName;
+    });
+  }
+
+  async function renderPackStickerToWebp(stk) {
+    const size = 512;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+
+    const img = await loadLocalAssetImage(stk.file);
+    const pad = 22;
+    const drawSide = size - pad * 2;
+    const radius = Math.round(drawSide * 0.16);
+
+    // Outer die-cut sticker border
+    ctx.save();
+    ctx.fillStyle = stk.accentColor || "#25D366";
+    ctx.beginPath();
+    ctx.roundRect(pad - 6, pad - 6, drawSide + 12, drawSide + 12, radius + 4);
+    ctx.fill();
+    ctx.restore();
+
+    // Clipped artwork
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(pad, pad, drawSide, drawSide, radius);
+    ctx.clip();
+    if (img) {
+      // Center-crop square draw
+      const minSide = Math.min(img.naturalWidth || size, img.naturalHeight || size);
+      const sx = Math.max(0, ((img.naturalWidth || size) - minSide) / 2);
+      const sy = Math.max(0, ((img.naturalHeight || size) - minSide) / 2);
+      ctx.drawImage(img, sx, sy, minSide, minSide, pad, pad, drawSide, drawSide);
+    } else {
+      ctx.fillStyle = "#18212c";
+      ctx.fillRect(pad, pad, drawSide, drawSide);
+    }
+    ctx.restore();
+
+    // Optional emotion badge pill (for SIGMA OG 1 Avatar pack)
+    if (stk.emotionBadge) {
+      ctx.save();
+      ctx.font = "900 22px 'Outfit', system-ui, sans-serif";
+      const badgeW = ctx.measureText(stk.emotionBadge).width + 28;
+      const bx = Math.round((size - badgeW) / 2);
+      const by = 28;
+      ctx.fillStyle = stk.accentColor || "#25D366";
+      ctx.beginPath();
+      ctx.roundRect(bx, by, badgeW, 34, 17);
+      ctx.fill();
+      ctx.fillStyle = "#080C10";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(stk.emotionBadge, size / 2, by + 18);
+      ctx.restore();
+    }
+
+    const drawOutlinedCaption = (text, y, fill) => {
+      const clean = (text || "").trim().toUpperCase();
+      if (!clean) return;
+      ctx.save();
+      ctx.font = "900 40px 'Outfit', system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.lineWidth = 10;
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = "#080C10";
+      ctx.strokeText(clean, size / 2, y, size - 60);
+      ctx.fillStyle = fill;
+      ctx.fillText(clean, size / 2, y, size - 60);
+      ctx.restore();
+    };
+
+    drawOutlinedCaption(stk.captionTop, stk.emotionBadge ? 92 : 70, "#FFFFFF");
+    drawOutlinedCaption(stk.captionBottom, size - 68, "#FFB300");
+    drawSigmaWatermarkOnCanvas(ctx, size);
+
+    const blob = await new Promise((resolve) => {
+      canvas.toBlob((b) => {
+        if (b && b.size > 0) {
+          resolve(b);
+        } else {
+          canvas.toBlob((pngBlob) => resolve(pngBlob), "image/png");
+        }
+      }, "image/webp", 0.9);
+    });
+    const arrayBuf = await blob.arrayBuffer();
+    const mime = blob.type || "image/webp";
+    const ext = mime.includes("webp") ? "webp" : "png";
+    return { blob, bytes: new Uint8Array(arrayBuf), mime, ext };
+  }
+
+  async function renderPackTrayPng(trayFile) {
+    const size = 96;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    const img = await loadLocalAssetImage(trayFile);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(4, 4, size - 8, size - 8, 22);
+    ctx.clip();
+    if (img) {
+      const minSide = Math.min(img.naturalWidth || size, img.naturalHeight || size);
+      const sx = Math.max(0, ((img.naturalWidth || size) - minSide) / 2);
+      const sy = Math.max(0, ((img.naturalHeight || size) - minSide) / 2);
+      ctx.drawImage(img, sx, sy, minSide, minSide, 4, 4, size - 8, size - 8);
+    } else {
+      ctx.fillStyle = "#25D366";
+      ctx.fillRect(0, 0, size, size);
+    }
+    ctx.restore();
+
+    const blob = await new Promise((resolve) => canvas.toBlob((b) => resolve(b), "image/png"));
+    const buf = await blob.arrayBuffer();
+    return new Uint8Array(buf);
+  }
+
+  // Standard IEEE CRC-32 + Pure-JS PKZIP (STORE) builder for real .wastickers packs
+  const CRC32_TABLE = (() => {
+    const tbl = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) {
+        c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      }
+      tbl[i] = c >>> 0;
+    }
+    return tbl;
+  })();
+
+  function computeCrc32(bytes) {
+    let crc = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) {
+      crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  function buildZipArchiveBytes(entries) {
+    const encoder = new TextEncoder();
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+
+    entries.forEach((entry) => {
+      const nameBytes = encoder.encode(entry.name);
+      const dataBytes = entry.data instanceof Uint8Array ? entry.data : encoder.encode(String(entry.data));
+      const crc = computeCrc32(dataBytes);
+
+      const localHeader = new Uint8Array(30 + nameBytes.length);
+      const ldv = new DataView(localHeader.buffer);
+      ldv.setUint32(0, 0x04034b50, true); // Local file header signature
+      ldv.setUint16(4, 20, true);         // Version needed
+      ldv.setUint16(6, 0x0800, true);     // UTF-8 flag
+      ldv.setUint16(8, 0, true);          // STORE (uncompressed)
+      ldv.setUint16(10, 0, true);         // Mod time
+      ldv.setUint16(12, 0, true);         // Mod date
+      ldv.setUint32(14, crc, true);
+      ldv.setUint32(18, dataBytes.length, true);
+      ldv.setUint32(22, dataBytes.length, true);
+      ldv.setUint16(26, nameBytes.length, true);
+      ldv.setUint16(28, 0, true);
+      localHeader.set(nameBytes, 30);
+
+      localParts.push(localHeader, dataBytes);
+
+      const centralHeader = new Uint8Array(46 + nameBytes.length);
+      const cdv = new DataView(centralHeader.buffer);
+      cdv.setUint32(0, 0x02014b50, true); // Central directory signature
+      cdv.setUint16(4, 20, true);
+      cdv.setUint16(6, 20, true);
+      cdv.setUint16(8, 0x0800, true);
+      cdv.setUint16(10, 0, true);
+      cdv.setUint16(12, 0, true);
+      cdv.setUint16(14, 0, true);
+      cdv.setUint32(16, crc, true);
+      cdv.setUint32(20, dataBytes.length, true);
+      cdv.setUint32(24, dataBytes.length, true);
+      cdv.setUint16(28, nameBytes.length, true);
+      cdv.setUint16(30, 0, true);
+      cdv.setUint16(32, 0, true);
+      cdv.setUint16(34, 0, true);
+      cdv.setUint16(36, 0, true);
+      cdv.setUint32(38, 0, true);
+      cdv.setUint32(42, offset, true);
+      centralHeader.set(nameBytes, 46);
+
+      centralParts.push(centralHeader);
+      offset += localHeader.length + dataBytes.length;
+    });
+
+    const centralSize = centralParts.reduce((sum, p) => sum + p.length, 0);
+    const eocd = new Uint8Array(22);
+    const edv = new DataView(eocd.buffer);
+    edv.setUint32(0, 0x06054b50, true);
+    edv.setUint16(4, 0, true);
+    edv.setUint16(6, 0, true);
+    edv.setUint16(8, entries.length, true);
+    edv.setUint16(10, entries.length, true);
+    edv.setUint32(12, centralSize, true);
+    edv.setUint32(16, offset, true);
+    edv.setUint16(20, 0, true);
+
+    const totalLen = offset + centralSize + eocd.length;
+    const output = new Uint8Array(totalLen);
+    let cursor = 0;
+    localParts.forEach((part) => {
+      output.set(part, cursor);
+      cursor += part.length;
+    });
+    centralParts.forEach((part) => {
+      output.set(part, cursor);
+      cursor += part.length;
+    });
+    output.set(eocd, cursor);
+    return output;
+  }
+
+  function triggerBlobFileDownload(blob, fileName) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2500);
+  }
+
+  async function exportWebPackToWhatsApp(pack, mode, triggerBtn) {
+    if (!pack || isExportingWebPack) return;
+
+    // Strictly enforce 1 Free Web Pack limit before exporting any second pack
+    if (isPackLockedByWebLimit(pack.id)) {
+      openApkGateModal(pack);
+      return;
+    }
+
+    isExportingWebPack = true;
+    const addBtn = document.getElementById("packModalAddBtn");
+    const addBtnLabel = document.getElementById("packModalAddBtnLabel");
+    const dlFileBtn = document.getElementById("packModalDownloadFileBtn");
+    if (addBtn) addBtn.disabled = true;
+    if (dlFileBtn) dlFileBtn.disabled = true;
+    if (addBtnLabel) addBtnLabel.textContent = "Building WhatsApp Pack...";
+
+    try {
+      setPackProgress(12, "Preparing 96\u00d796 tray icon...");
+      const trayPngBytes = await renderPackTrayPng(pack.trayFile);
+
+      const renderedStickers = [];
+      for (let i = 0; i < pack.stickers.length; i++) {
+        const pct = 20 + Math.round(((i + 1) / pack.stickers.length) * 62);
+        setPackProgress(pct, "Rendering sticker " + (i + 1) + "/" + pack.stickers.length + " (512\u00d7512 WebP)...");
+        const item = await renderPackStickerToWebp(pack.stickers[i]);
+        renderedStickers.push(item);
+      }
+
+      setPackProgress(90, "Packing real .wastickers WhatsApp bundle...");
+      const zipEntries = [
+        { name: "title.txt", data: pack.name },
+        { name: "author.txt", data: pack.publisher },
+        { name: "tray.png", data: trayPngBytes }
+      ];
+      renderedStickers.forEach((item, idx) => {
+        zipEntries.push({
+          name: (idx + 1) + "." + item.ext,
+          data: item.bytes
+        });
+      });
+
+      const zipBytes = buildZipArchiveBytes(zipEntries);
+      const safePackSlug = pack.id.replace(/[^a-z0-9_-]/gi, "_");
+      const wastickersFileName = "SigmaOG_" + safePackSlug + ".wastickers";
+      const wastickersBlob = new Blob([zipBytes], { type: "application/octet-stream" });
+
+      setPackProgress(100, "Pack Ready! Sending to WhatsApp...");
+
+      if (mode === "file") {
+        triggerBlobFileDownload(wastickersBlob, wastickersFileName);
+        saveClaimedWebPackId(pack.id);
+        playMemeSfx("vine_boom");
+        renderWebPacksGrid();
+        showToast("Saved " + wastickersFileName + "! Open it to import into WhatsApp. Get APK for more packs!");
+        openPackPreviewModal(pack);
+        return;
+      }
+
+      // Primary mode: Real WhatsApp delivery via Web Share API (512x512 WebP stickers) + .wastickers bundle
+      const webpFiles = renderedStickers.map((item, idx) => {
+        return new File([item.blob], safePackSlug + "_" + (idx + 1) + "." + item.ext, {
+          type: item.mime
+        });
+      });
+
+      let deliveredViaShare = false;
+      if (
+        typeof navigator.share === "function" &&
+        typeof navigator.canShare === "function" &&
+        navigator.canShare({ files: webpFiles })
+      ) {
+        try {
+          await navigator.share({
+            title: pack.name,
+            text: pack.name + " \u2022 " + pack.publisher,
+            files: webpFiles
+          });
+          deliveredViaShare = true;
+        } catch (err) {
+          if (err && err.name === "AbortError") {
+            // User cancelled share sheet — do NOT burn their 1 free web pack!
+            setPackProgress(0, "Cancelled — your 1 free web pack is still available.");
+            showToast("Cancelled — your 1 free web pack is still available!");
+            return;
+          }
+        }
+      }
+
+      if (!deliveredViaShare) {
+        // Desktop / browsers without file share: download genuine .wastickers pack + open WhatsApp link
+        triggerBlobFileDownload(wastickersBlob, wastickersFileName);
+        const waShareMsg =
+          pack.name +
+          " (" +
+          pack.publisher +
+          ") — Download SigmaOG WA Stickers APK for all packs: https://sigmaog-wa-stickers.vercel.app/?pack=" +
+          encodeURIComponent(pack.id);
+        launchWhatsAppDeepLink(waShareMsg);
+      }
+
+      // Consume the 1 free web pack credit now that export succeeded
+      saveClaimedWebPackId(pack.id);
+      playMemeSfx("vine_boom");
+      renderWebPacksGrid();
+      openPackPreviewModal(pack);
+      showToast(
+        deliveredViaShare
+          ? "'" + pack.name + "' sent to WhatsApp! Download the APK to unlock the other 5+ packs."
+          : "Downloaded " + wastickersFileName + " & opened WhatsApp! Get the APK to unlock more packs."
+      );
+    } catch (err) {
+      showToast("Could not export pack right now — tap Save .wastickers File or download the Android APK.");
+    } finally {
+      isExportingWebPack = false;
+      if (addBtn) addBtn.disabled = false;
+      if (dlFileBtn) dlFileBtn.disabled = false;
+      if (currentModalPack) {
+        const isLocked = isPackLockedByWebLimit(currentModalPack.id);
+        const isClaimed = claimedWebPackId === currentModalPack.id;
+        if (addBtnLabel) {
+          addBtnLabel.textContent = isLocked
+            ? "Download APK to Unlock This Pack"
+            : isClaimed
+              ? "Re-Export Pack to WhatsApp"
+              : "Add Pack to WhatsApp (1 Free Web Pack)";
+        }
+      }
+    }
+  }
+
+  function wireWebPackEvents() {
+    const packCloseBtn = document.getElementById("packModalCloseBtn");
+    const packModal = document.getElementById("packPreviewModal");
+    const packAddBtn = document.getElementById("packModalAddBtn");
+    const packDlBtn = document.getElementById("packModalDownloadFileBtn");
+
+    if (packCloseBtn) packCloseBtn.addEventListener("click", closePackPreviewModal);
+    if (packModal) {
+      packModal.addEventListener("click", (e) => {
+        if (e.target.id === "packPreviewModal") closePackPreviewModal();
+      });
+    }
+    if (packAddBtn) {
+      packAddBtn.addEventListener("click", () => {
+        if (!currentModalPack) return;
+        exportWebPackToWhatsApp(currentModalPack, "whatsapp", packAddBtn);
+      });
+    }
+    if (packDlBtn) {
+      packDlBtn.addEventListener("click", () => {
+        if (!currentModalPack) return;
+        exportWebPackToWhatsApp(currentModalPack, "file", packDlBtn);
+      });
+    }
+
+    const gateCloseBtn = document.getElementById("apkGateCloseBtn");
+    const gateLaterBtn = document.getElementById("apkGateLaterBtn");
+    const gateModal = document.getElementById("apkGateModal");
+    if (gateCloseBtn) gateCloseBtn.addEventListener("click", closeApkGateModal);
+    if (gateLaterBtn) gateLaterBtn.addEventListener("click", closeApkGateModal);
+    if (gateModal) {
+      gateModal.addEventListener("click", (e) => {
+        if (e.target.id === "apkGateModal") closeApkGateModal();
+      });
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (currentModalPack) closePackPreviewModal();
+        const gm = document.getElementById("apkGateModal");
+        if (gm && !gm.classList.contains("hidden")) closeApkGateModal();
+      }
+    });
+  }
+
   function handleIncomingPackQueryParam() {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -1297,6 +2400,15 @@
         const liveSection = document.getElementById("live-memes");
         if (liveSection) liveSection.scrollIntoView({ behavior: "smooth" });
         showToast("Showing Live Internet Memes pack — open Android app for 1-click WhatsApp import!");
+        return;
+      }
+
+      const matchedWebPack = getPackById(packParam);
+      if (matchedWebPack) {
+        const packsSection = document.getElementById("packs");
+        if (packsSection) packsSection.scrollIntoView({ behavior: "smooth" });
+        openPackPreviewModal(matchedWebPack);
+        showToast("Opened '" + matchedWebPack.name + "' WhatsApp pack!");
         return;
       }
 
@@ -1313,13 +2425,17 @@
   }
 
   // Boot
+  loadClaimedWebPackId();
   initStaticAssetFallbacks();
   setupApkDownloadLinks();
   setupCarousel();
   wireEvents();
+  wireWebPackEvents();
+  renderWebPacksGrid();
   updateFavCountUI();
   renderRecentlyUsed();
   renderStickerGrid();
   loadLiveInternetMemes();
   handleIncomingPackQueryParam();
+  initFloatingUpdateNotification();
 })();

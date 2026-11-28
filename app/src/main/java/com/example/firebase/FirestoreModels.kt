@@ -112,5 +112,46 @@ data class CloudStickerFolder(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class CloudUserProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val email: String = "",
+    val photoUrl: String = "",
+    val whatsappExportsCount: Int = 0,
+    val customStickersCount: Int = 0,
+    val savedPacksCount: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val lastLoginAt: Timestamp? = null
+)
 
+@Keep
+@IgnoreExtraProperties
+data class CloudDailyDrop(
+    @DocumentId val id: String = "",
+    val packName: String = "",
+    val publisher: String = "SigmaOG Auto Studio",
+    val category: String = "Daily Drop",
+    val description: String = "",
+    val dropDate: String = "",
+    val heatScore: Int = 96,
+    val published: Boolean = true,
+    val syncedByUid: String = "",
+    val stickersJson: String = "[]",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
 
+@Keep
+@IgnoreExtraProperties
+data class CloudAppReleaseConfig(
+    @DocumentId val id: String = "",
+    val latestVersionCode: Int = 1,
+    val latestVersionName: String = "1.0",
+    val releaseNotes: String = "",
+    val downloadUrl: String = "https://sigmaog-wa-stickers.vercel.app/",
+    val forceUpdate: Boolean = false,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)

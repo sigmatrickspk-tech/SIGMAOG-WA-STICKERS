@@ -10,7 +10,9 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.example.BuildConfig
+import com.example.data.AnimatedWebpEncoder
 import com.example.data.AppDatabase
+import com.example.data.AvatarStickerEngine
 import com.example.data.PackWithStickers
 import com.example.data.StickerAssetRenderer
 import com.example.security.SecurityUtils
@@ -77,11 +79,11 @@ class StickerContentProvider : ContentProvider() {
         val ctx = context ?: return null
         val dao = AppDatabase.getInstance(ctx).stickerDao()
         return when (matcher.match(uri)) {
-            METADATA_CODE -> buildPackCursor(dao.getPublishedPacksSync())
+            METADATA_CODE -> buildPackCursor(ctx, dao.getPublishedPacksSync())
             METADATA_CODE_FOR_SINGLE_PACK -> {
                 val id = uri.lastPathSegment ?: return null
                 val pack = dao.getPackByIdSync(id)?.takeIf { it.pack.isPublished }
-                buildPackCursor(listOfNotNull(pack))
+                buildPackCursor(ctx, listOfNotNull(pack))
             }
             STICKERS_CODE -> {
                 val id = uri.lastPathSegment ?: return null
@@ -175,7 +177,8 @@ class StickerContentProvider : ContentProvider() {
         }
     }
 
-    private fun buildPackCursor(packs: List<PackWithStickers>): Cursor {
+    private fun buildPackCursor(ctx: android.content.Context, packs: List<PackWithStickers>): Cursor {
+        val renderer = StickerAssetRenderer(ctx)
         val cursor = MatrixCursor(
             arrayOf(
                 STICKER_PACK_IDENTIFIER_IN_QUERY,
@@ -195,21 +198,32 @@ class StickerContentProvider : ContentProvider() {
         )
         packs.filter { it.pack.isPublished && it.publishedStickers.size >= 3 }.forEach { pws ->
             val p = pws.pack
+            val hasTrueAnimatedWebp = p.isAnimated && pws.publishedStickers.firstOrNull()?.let { s ->
+                val f = renderer.getStickerFile(p.id, s.fileName)
+                f.exists() && AnimatedWebpEncoder.isAnimatedWebP(f)
+            } == true
+            val brandedPublisher = p.publisher.ifBlank { AvatarStickerEngine.PACK_PUBLISHER_BRAND }.let { pub ->
+                if (pub.contains("SIGMA", ignoreCase = true) && pub.contains("SigmaOG", ignoreCase = true)) {
+                    pub
+                } else {
+                    AvatarStickerEngine.PACK_PUBLISHER_BRAND
+                }
+            }
             cursor.addRow(
                 arrayOf<Any>(
                     p.id,
-                    p.name.ifBlank { "SigmaOG Pack" }.take(128),
-                    p.publisher.ifBlank { "SigmaOG Studio" }.take(128),
+                    p.name.ifBlank { "SigmaOG WA Stickers Pack" }.take(128),
+                    brandedPublisher.take(128),
                     "tray_icon.png",
                     "",
                     "",
                     "",
-                    "",
+                    "https://sigmaog-wa-stickers.vercel.app/",
                     "",
                     "",
                     p.imageDataVersion.ifBlank { "1" },
                     0,
-                    0
+                    if (hasTrueAnimatedWebp) 1 else 0
                 )
             )
         }

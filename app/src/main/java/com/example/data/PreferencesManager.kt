@@ -49,7 +49,10 @@ data class AppSettings(
     val interestTopicWeights: Map<String, Int> = emptyMap(),
     val interestCategoryWeights: Map<String, Int> = emptyMap(),
     val interestSfxWeights: Map<String, Int> = emptyMap(),
-    val localStickerFolders: List<StickerPackFolder> = emptyList()
+    val localStickerFolders: List<StickerPackFolder> = emptyList(),
+    val lastDailyAutoDropDate: String = "",
+    val watermarkVersionApplied: Int = 0,
+    val lastSeenChangelogVersionCode: Int = 0
 ) {
     val isCustomAdminPinSet: Boolean
         get() = adminPasscodeSalt.isNotBlank() && adminPasscodeHash.isNotBlank()
@@ -87,6 +90,9 @@ class PreferencesManager(private val context: Context) {
         val INTEREST_CATEGORY_WEIGHTS_JSON = stringPreferencesKey("interest_category_weights_json")
         val INTEREST_SFX_WEIGHTS_JSON = stringPreferencesKey("interest_sfx_weights_json")
         val STICKER_FOLDERS_JSON = stringPreferencesKey("sticker_folders_json")
+        val LAST_DAILY_AUTO_DROP_DATE = stringPreferencesKey("last_daily_auto_drop_date")
+        val WATERMARK_VERSION_APPLIED = intPreferencesKey("watermark_version_applied")
+        val LAST_SEEN_CHANGELOG_VERSION = intPreferencesKey("last_seen_changelog_version_code")
     }
 
     val settingsFlow: Flow<AppSettings> = context.sigmaDataStore.data.map { prefs ->
@@ -136,7 +142,10 @@ class PreferencesManager(private val context: Context) {
             interestTopicWeights = topicWeights,
             interestCategoryWeights = categoryWeights,
             interestSfxWeights = sfxWeights,
-            localStickerFolders = localFolders
+            localStickerFolders = localFolders,
+            lastDailyAutoDropDate = prefs[Keys.LAST_DAILY_AUTO_DROP_DATE] ?: "",
+            watermarkVersionApplied = prefs[Keys.WATERMARK_VERSION_APPLIED] ?: 0,
+            lastSeenChangelogVersionCode = prefs[Keys.LAST_SEEN_CHANGELOG_VERSION] ?: 0
         )
     }
 
@@ -146,6 +155,34 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun recordTrendSyncTimestamp(timestampMillis: Long = System.currentTimeMillis()) {
         context.sigmaDataStore.edit { it[Keys.LAST_TREND_SYNC] = timestampMillis }
+    }
+
+    suspend fun setLastDailyAutoDropDate(isoDate: String) {
+        context.sigmaDataStore.edit { it[Keys.LAST_DAILY_AUTO_DROP_DATE] = isoDate.trim() }
+    }
+
+    suspend fun getLastDailyAutoDropDate(): String {
+        return context.sigmaDataStore.data.first()[Keys.LAST_DAILY_AUTO_DROP_DATE] ?: ""
+    }
+
+    suspend fun getWatermarkVersionApplied(): Int {
+        return context.sigmaDataStore.data.first()[Keys.WATERMARK_VERSION_APPLIED] ?: 0
+    }
+
+    suspend fun setWatermarkVersionApplied(version: Int) {
+        context.sigmaDataStore.edit { it[Keys.WATERMARK_VERSION_APPLIED] = version }
+    }
+
+    suspend fun getLastSeenChangelogVersionCode(): Int {
+        return context.sigmaDataStore.data.first()[Keys.LAST_SEEN_CHANGELOG_VERSION] ?: 0
+    }
+
+    suspend fun setLastSeenChangelogVersionCode(versionCode: Int) {
+        markChangelogSeen(versionCode)
+    }
+
+    suspend fun markChangelogSeen(versionCode: Int) {
+        context.sigmaDataStore.edit { it[Keys.LAST_SEEN_CHANGELOG_VERSION] = versionCode }
     }
 
     suspend fun incrementWhatsAppExports() {

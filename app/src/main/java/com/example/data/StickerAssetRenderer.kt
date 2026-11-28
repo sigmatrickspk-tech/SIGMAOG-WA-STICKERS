@@ -116,6 +116,7 @@ class StickerAssetRenderer(private val context: Context) {
         const val STICKER_SIZE = 512
         const val TRAY_ICON_SIZE = 96
         const val MAX_STICKER_BYTES = 98_000
+        const val WATERMARK_TEXT = "made by SIGMAOG1"
     }
 
     private val displayTypeface: Typeface by lazy {
@@ -149,6 +150,26 @@ class StickerAssetRenderer(private val context: Context) {
         writeWhatsAppWebP(bitmap, outFile)
         bitmap.recycle()
         return outFile
+    }
+
+    /**
+     * Stamps the "made by SIGMAOG1" pill cleanly onto an existing custom sticker WebP file on disk.
+     */
+    fun stampWatermarkOnExistingStickerFile(file: File): Boolean {
+        if (!file.exists() || file.length() <= 0L) return false
+        return runCatching {
+            val decoded = BitmapFactory.decodeFile(file.absolutePath) ?: return@runCatching false
+            val out = Bitmap.createBitmap(STICKER_SIZE, STICKER_SIZE, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val scaled = centerCropBitmap(decoded, STICKER_SIZE, STICKER_SIZE)
+            canvas.drawBitmap(scaled, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            drawSigmaWatermark(canvas)
+            writeWhatsAppWebP(out, file)
+            scaled.recycle()
+            decoded.recycle()
+            out.recycle()
+            true
+        }.getOrDefault(false)
     }
 
     /**
@@ -315,6 +336,7 @@ class StickerAssetRenderer(private val context: Context) {
             )
         }
 
+        drawSigmaWatermark(canvas)
         writeWhatsAppWebP(out, outFile)
         out.recycle()
         return outFile
@@ -457,14 +479,183 @@ class StickerAssetRenderer(private val context: Context) {
                 canvas,
                 bottomCaption.uppercase(),
                 42f,
-                STICKER_SIZE - 138f,
+                STICKER_SIZE - 154f,
                 STICKER_SIZE - 84,
                 textColor,
-                48f
+                46f
             )
         }
 
+        drawSigmaWatermark(canvas)
         return out
+    }
+
+    /**
+     * Synthesizes a high-craft custom vinyl WhatsApp sticker bitmap programmatically
+     * for daily auto-created custom packs and automatic AI failover so creation works 24/7.
+     */
+    fun synthesizeAutoCustomStickerBitmap(
+        prompt: String,
+        style: StickerAiStyle,
+        captionTop: String,
+        captionBottom: String,
+        emojis: String,
+        accentColorHex: String
+    ): Bitmap {
+        val out = Bitmap.createBitmap(STICKER_SIZE, STICKER_SIZE, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val accent = runCatching { Color.parseColor(accentColorHex) }
+            .getOrDefault(Color.parseColor("#25D366"))
+        val secondary = when (style) {
+            StickerAiStyle.DESI_COMIC -> Color.parseColor("#FFB300")
+            StickerAiStyle.NEON_3D -> Color.parseColor("#00E5FF")
+            StickerAiStyle.CHIBI_ANIME -> Color.parseColor("#FF3B8D")
+            StickerAiStyle.RETRO_BOLLY -> Color.parseColor("#FF6D00")
+            StickerAiStyle.SIGMA_MINIMAL -> Color.parseColor("#25D366")
+        }
+
+        val cardRect = RectF(22f, 22f, STICKER_SIZE - 22f, STICKER_SIZE - 22f)
+        val shapePath = Path().apply {
+            addRoundRect(cardRect, 82f, 82f, Path.Direction.CW)
+        }
+
+        // Outer vinyl die-cut white stroke
+        canvas.drawPath(
+            shapePath,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.style = Paint.Style.STROKE
+                strokeWidth = 24f
+                color = Color.WHITE
+            }
+        )
+
+        canvas.save()
+        canvas.clipPath(shapePath)
+
+        // Rich multi-stop backdrop gradient
+        val deepDark = blendColor(accent, Color.parseColor("#090D16"), 0.78f)
+        canvas.drawRect(
+            cardRect,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, STICKER_SIZE.toFloat(), STICKER_SIZE.toFloat(),
+                    intArrayOf(accent, deepDark, blendColor(secondary, Color.parseColor("#0B0E14"), 0.65f)),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+        )
+
+        // Dynamic comic radial rays from center
+        val rayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(40, 255, 255, 255)
+            this.style = Paint.Style.FILL
+        }
+        val cx = STICKER_SIZE / 2f
+        val cy = STICKER_SIZE * 0.44f
+        for (i in 0 until 12) {
+            val a1 = Math.toRadians((i * 30).toDouble())
+            val a2 = Math.toRadians((i * 30 + 12).toDouble())
+            val ray = Path().apply {
+                moveTo(cx, cy)
+                lineTo(cx + 360f * cos(a1).toFloat(), cy + 360f * sin(a1).toFloat())
+                lineTo(cx + 360f * cos(a2).toFloat(), cy + 360f * sin(a2).toFloat())
+                close()
+            }
+            canvas.drawPath(ray, rayPaint)
+        }
+
+        // Glowing central emblem ring
+        canvas.drawCircle(
+            cx,
+            cy,
+            122f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(165, 10, 14, 22)
+            }
+        )
+        canvas.drawCircle(
+            cx,
+            cy,
+            122f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.style = Paint.Style.STROKE
+                strokeWidth = 10f
+                color = secondary
+            }
+        )
+
+        // Expressive emoji hero graphic derived from prompt / emojis
+        val heroEmoji = pickEmojiForPrompt(prompt, emojis)
+        val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 144f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(heroEmoji, cx, cy + 48f, emojiPaint)
+
+        // Top style pill
+        drawCornerPill(canvas, style.label.uppercase().take(10), 44f, 40f, secondary, Color.parseColor("#0B0E14"))
+        drawCornerPill(canvas, "AUTO OG", STICKER_SIZE - 166f, 40f, Color.parseColor("#25D366"), Color.parseColor("#04210F"))
+
+        // Bold meme captions
+        val cleanTop = captionTop.trim().ifBlank { prompt.trim().take(22).uppercase() }
+        if (cleanTop.isNotBlank()) {
+            drawOutlinedMemeText(
+                canvas = canvas,
+                text = cleanTop.uppercase(),
+                x = 38f,
+                y = 294f,
+                width = STICKER_SIZE - 76,
+                fillColor = Color.WHITE,
+                textSizePx = if (cleanTop.length > 16) 40f else 48f
+            )
+        }
+        if (captionBottom.isNotBlank()) {
+            drawOutlinedMemeText(
+                canvas = canvas,
+                text = captionBottom.uppercase(),
+                x = 38f,
+                y = STICKER_SIZE - 134f,
+                width = STICKER_SIZE - 76,
+                fillColor = Color.parseColor("#FFB300"),
+                textSizePx = 36f
+            )
+        }
+
+        canvas.restore()
+
+        // Inner neon rim
+        canvas.drawRoundRect(
+            RectF(30f, 30f, STICKER_SIZE - 30f, STICKER_SIZE - 30f),
+            74f, 74f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.style = Paint.Style.STROKE
+                strokeWidth = 8f
+                color = accent
+            }
+        )
+
+        drawSigmaWatermark(canvas)
+        return out
+    }
+
+    private fun pickEmojiForPrompt(prompt: String, fallbackEmojis: String): String {
+        val p = prompt.lowercase()
+        return when {
+            "cat" in p || "billi" in p -> "😼"
+            "chai" in p || "tea" in p -> "☕"
+            "cricket" in p || "six" in p -> "🏏"
+            "biryani" in p || "food" in p -> "🍛"
+            "sigma" in p || "boss" in p || "attitude" in p -> "🗿"
+            "love" in p || "heart" in p || "pyar" in p -> "❤️‍🔥"
+            "game" in p || "pubg" in p || "clutch" in p -> "🎮"
+            "anime" in p || "chibi" in p -> "⚡"
+            "money" in p || "paisa" in p || "salary" in p -> "💸"
+            "laugh" in p || "roast" in p || "funny" in p -> "😂"
+            "cry" in p || "sad" in p || "moye" in p -> "😭"
+            "fire" in p || "lit" in p -> "🔥"
+            else -> fallbackEmojis.split(",").firstOrNull()?.trim().orEmpty().ifBlank { "🔥" }
+        }
     }
 
     private fun createMemeStickerBitmap(
@@ -585,10 +776,10 @@ class StickerAssetRenderer(private val context: Context) {
                 canvas = canvas,
                 text = sticker.captionBottom.uppercase(),
                 x = 40f,
-                y = STICKER_SIZE - 116f,
+                y = STICKER_SIZE - 134f,
                 width = STICKER_SIZE - 80,
                 fillColor = Color.parseColor("#FFB300"),
-                textSizePx = 38f
+                textSizePx = 36f
             )
         }
 
@@ -605,7 +796,41 @@ class StickerAssetRenderer(private val context: Context) {
             72f, 72f, innerAccent
         )
 
+        drawSigmaWatermark(canvas)
         return out
+    }
+
+    /**
+     * Stamps a clean, readable "made by SIGMAOG1" watermark pill onto every sticker image.
+     */
+    fun drawSigmaWatermark(canvas: Canvas) {
+        val pillWidth = 228f
+        val pillHeight = 32f
+        val left = (STICKER_SIZE - pillWidth) / 2f
+        val top = STICKER_SIZE - 52f
+        val rect = RectF(left, top, left + pillWidth, top + pillHeight)
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(215, 9, 13, 20)
+            style = Paint.Style.FILL
+        }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#25D366")
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f
+        }
+        canvas.drawRoundRect(rect, 16f, 16f, bgPaint)
+        canvas.drawRoundRect(rect, 16f, 16f, borderPaint)
+
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 18f
+            typeface = Typeface.create(displayTypeface, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+            letterSpacing = 0.04f
+        }
+        val textY = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText(WATERMARK_TEXT, rect.centerX(), textY, textPaint)
     }
 
     private fun drawCornerPill(
@@ -722,7 +947,7 @@ class StickerAssetRenderer(private val context: Context) {
         return dest
     }
 
-    private fun writeWhatsAppWebP(bitmap: Bitmap, outFile: File) {
+    fun writeWhatsAppWebP(bitmap: Bitmap, outFile: File) {
         val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Bitmap.CompressFormat.WEBP_LOSSY
         } else {

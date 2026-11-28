@@ -1368,6 +1368,143 @@ img {
   box-shadow: 0 0 0 2px var(--emerald);
 }
 
+/* Floating Update Notification */
+.floating-update-notif {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 75;
+  width: min(376px, calc(100vw - 24px));
+  background: linear-gradient(155deg, rgba(17, 25, 34, 0.96), rgba(9, 14, 20, 0.98));
+  backdrop-filter: blur(18px);
+  border: 1px solid rgba(37, 211, 102, 0.55);
+  border-radius: 20px;
+  padding: 16px 18px;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65), 0 0 28px rgba(37, 211, 102, 0.18);
+  transform: translateY(20px);
+  opacity: 0;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+}
+
+.floating-update-notif.visible {
+  transform: translateY(0);
+  opacity: 1;
+}
+
+.floating-update-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.floating-update-badge-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(37, 211, 102, 0.14);
+  border: 1px solid rgba(37, 211, 102, 0.42);
+}
+
+.floating-update-badge {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--emerald);
+  text-transform: uppercase;
+}
+
+.floating-update-close {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--outline-carbon);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  font-size: 1.15rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+}
+
+.floating-update-close:hover {
+  color: var(--text-main);
+  border-color: rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.floating-update-title {
+  margin: 0;
+  font-family: "Outfit", system-ui, sans-serif;
+  font-size: 1.06rem;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.floating-update-subtitle {
+  margin: 5px 0 8px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.floating-update-list {
+  margin: 0 0 14px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.79rem;
+  color: #dbe6f2;
+}
+
+.floating-update-list li::marker {
+  color: var(--cyber-gold);
+}
+
+.floating-update-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.floating-update-cta {
+  flex: 1;
+}
+
+.floating-update-pill {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 74;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 15px;
+  border-radius: 999px;
+  border: 1px solid rgba(37, 211, 102, 0.55);
+  background: rgba(11, 18, 25, 0.94);
+  backdrop-filter: blur(14px);
+  color: var(--text-main);
+  font-family: "Outfit", system-ui, sans-serif;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 0 18px rgba(37, 211, 102, 0.2);
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.floating-update-pill:hover {
+  transform: translateY(-2px);
+  border-color: var(--cyber-gold);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.6), 0 0 22px rgba(255, 179, 0, 0.25);
+}
+
 /* Toast */
 .toast {
   position: fixed;
@@ -1383,6 +1520,369 @@ img {
   font-size: 0.88rem;
   font-weight: 600;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+}
+
+/* Website WhatsApp Sticker Packs Section (1 Free Web Pack + APK Gate) */
+.packs-section {
+  padding: 28px 0 42px;
+}
+
+.pack-quota-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 18px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(120deg, rgba(37, 211, 102, 0.14), var(--surface-carbon) 60%, rgba(255, 179, 0, 0.12));
+  border: 1px solid rgba(37, 211, 102, 0.42);
+  margin-bottom: 22px;
+}
+
+.pack-quota-bar.quota-exhausted {
+  background: linear-gradient(120deg, rgba(255, 179, 0, 0.15), var(--surface-carbon) 58%, rgba(255, 59, 141, 0.14));
+  border-color: rgba(255, 179, 0, 0.52);
+}
+
+.pack-quota-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.quota-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 5px 11px;
+  border-radius: 999px;
+  text-transform: uppercase;
+}
+
+.quota-pill.quota-open {
+  background: rgba(37, 211, 102, 0.2);
+  color: var(--emerald);
+  border: 1px solid rgba(37, 211, 102, 0.5);
+}
+
+.quota-pill.quota-locked {
+  background: rgba(255, 179, 0, 0.2);
+  color: var(--cyber-gold);
+  border: 1px solid rgba(255, 179, 0, 0.5);
+}
+
+.pack-quota-text {
+  font-size: 0.88rem;
+  color: #dbe6f2;
+  font-weight: 600;
+}
+
+.packs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 18px;
+}
+
+.pack-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius-xl);
+  background: var(--surface-carbon);
+  border: 1px solid var(--outline-carbon);
+  transition: transform 0.18s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.pack-card:hover {
+  transform: translateY(-4px);
+  border-color: rgba(37, 211, 102, 0.55);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.48);
+}
+
+.pack-card.pack-claimed {
+  border-color: rgba(37, 211, 102, 0.72);
+  background: linear-gradient(160deg, rgba(37, 211, 102, 0.1), var(--surface-carbon) 55%);
+}
+
+.pack-card.pack-locked {
+  border-color: rgba(255, 179, 0, 0.34);
+}
+
+.pack-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pack-card-title {
+  font-family: "Outfit", system-ui, sans-serif;
+  font-size: 1.1rem;
+  font-weight: 800;
+  color: var(--text-main);
+  margin: 0 0 3px;
+}
+
+.pack-card-pub {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--emerald);
+}
+
+.pack-status-pill {
+  flex-shrink: 0;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 4px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.pack-status-pill.pill-free {
+  background: rgba(37, 211, 102, 0.18);
+  color: var(--emerald);
+  border: 1px solid rgba(37, 211, 102, 0.45);
+}
+
+.pack-status-pill.pill-added {
+  background: var(--emerald);
+  color: var(--emerald-dark);
+}
+
+.pack-status-pill.pill-apk-lock {
+  background: rgba(255, 179, 0, 0.16);
+  color: var(--cyber-gold);
+  border: 1px solid rgba(255, 179, 0, 0.45);
+}
+
+.pack-preview-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  cursor: pointer;
+}
+
+.pack-mini-tile {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  aspect-ratio: 1;
+  background: var(--surface-elevated);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.pack-mini-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pack-mini-badge {
+  position: absolute;
+  bottom: 3px;
+  left: 3px;
+  right: 3px;
+  text-align: center;
+  font-family: "Outfit", sans-serif;
+  font-size: 0.56rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: #ffffff;
+  background: rgba(8, 12, 16, 0.78);
+  border-radius: 6px;
+  padding: 2px 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pack-card.pack-locked .pack-preview-strip {
+  opacity: 0.84;
+}
+
+.pack-card-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.pack-card-tag {
+  font-weight: 700;
+  color: var(--electric-cyan);
+}
+
+.pack-card-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.pack-card-actions .pack-primary-btn {
+  flex: 1;
+}
+
+.btn-locked-apk {
+  background: linear-gradient(135deg, rgba(255, 179, 0, 0.2), rgba(255, 59, 141, 0.16));
+  border-color: rgba(255, 179, 0, 0.6);
+  color: var(--cyber-gold);
+}
+
+.btn-locked-apk:hover {
+  background: linear-gradient(135deg, var(--cyber-gold), #ff8f00);
+  color: #1c1300;
+  transform: translateY(-1px);
+}
+
+/* Pack Preview Modal */
+.pack-modal-card {
+  width: min(540px, 100%);
+}
+
+.pack-modal-badge {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(37, 211, 102, 0.18);
+  color: var(--emerald);
+  margin-bottom: 6px;
+}
+
+.pack-modal-desc {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.pack-modal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pack-modal-tile {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--surface-elevated);
+  border: 1px solid var(--outline-carbon);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, transform 0.16s ease;
+}
+
+.pack-modal-tile:hover {
+  border-color: var(--emerald);
+  transform: translateY(-2px);
+}
+
+.pack-modal-tile-art {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  aspect-ratio: 1;
+}
+
+.pack-modal-tile-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pack-modal-tile-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.pack-modal-tile-sfx {
+  font-size: 0.68rem;
+  color: var(--cyber-gold);
+}
+
+.pack-modal-footnote {
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+/* APK Download Gate Modal */
+.apk-gate-card {
+  border-color: rgba(255, 179, 0, 0.6);
+  background: linear-gradient(160deg, rgba(255, 179, 0, 0.09), var(--surface-carbon) 45%);
+}
+
+.gate-lock-badge {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 179, 0, 0.18);
+  color: var(--cyber-gold);
+  border: 1px solid rgba(255, 179, 0, 0.45);
+  margin-bottom: 8px;
+}
+
+.apk-gate-desc {
+  margin: 0;
+  font-size: 0.9rem;
+  color: #dbe6f2;
+}
+
+.apk-gate-perks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--outline-carbon);
+}
+
+.gate-perk-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.84rem;
+  color: #e8f1fa;
+  font-weight: 600;
+}
+
+.gate-perk-item span {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(37, 211, 102, 0.2);
+  color: var(--emerald);
+  font-size: 0.74rem;
+  font-weight: 900;
+  flex-shrink: 0;
 }
 
 @media (max-width: 900px) {
@@ -1412,5 +1912,16 @@ img {
   .download-left {
     flex-direction: column;
     align-items: flex-start;
+  }
+  .floating-update-notif {
+    right: 12px;
+    left: 12px;
+    bottom: 12px;
+    width: auto;
+    padding: 14px 15px;
+  }
+  .floating-update-pill {
+    right: 12px;
+    bottom: 12px;
   }
 }

@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.sigmaogstickers.k7m2x9"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 112
+    versionName = "OG1.1.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

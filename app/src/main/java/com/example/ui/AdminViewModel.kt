@@ -5,12 +5,16 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.GeminiStickerService
 import com.example.audio.MemeSoundEffect
 import com.example.data.AdBannerEntity
 import com.example.data.AppSettings
+import com.example.data.AutoStickerEngine
 import com.example.data.BannerNetworkType
 import com.example.data.PackWithStickers
 import com.example.data.PreferencesManager
+import com.example.data.RealMemeApiService
+import com.example.data.ResilientApiManager
 import com.example.data.SeedPacksCatalog
 import com.example.data.StickerAnimationStyle
 import com.example.data.StickerEntity
@@ -18,8 +22,11 @@ import com.example.data.StickerRepository
 import com.example.data.SupportTicketEntity
 import com.example.data.TicketStatus
 import com.example.firebase.CloudAdBanner
+import com.example.firebase.CloudAppReleaseConfig
+import com.example.firebase.CloudDailyDrop
 import com.example.firebase.CloudStickerPack
 import com.example.firebase.CloudSupportTicket
+import com.example.firebase.CloudUserProfile
 import com.example.firebase.FirestoreAdminRepository
 import com.example.security.SecurityUtils
 import com.google.firebase.auth.FirebaseAuth
@@ -80,6 +87,20 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _cloudTickets = MutableStateFlow<List<CloudSupportTicket>>(emptyList())
     val cloudTickets: StateFlow<List<CloudSupportTicket>> = _cloudTickets.asStateFlow()
+
+    private val _cloudUsers = MutableStateFlow<List<CloudUserProfile>>(emptyList())
+    val cloudUsers: StateFlow<List<CloudUserProfile>> = _cloudUsers.asStateFlow()
+
+    private val _cloudDailyDrops = MutableStateFlow<List<CloudDailyDrop>>(emptyList())
+    val cloudDailyDrops: StateFlow<List<CloudDailyDrop>> = _cloudDailyDrops.asStateFlow()
+
+    private val _cloudReleaseConfig = MutableStateFlow<CloudAppReleaseConfig?>(null)
+    val cloudReleaseConfig: StateFlow<CloudAppReleaseConfig?> = _cloudReleaseConfig.asStateFlow()
+
+    val apiFailoverSummary = ResilientApiManager.summary
+
+    private val _isRunningAutoJob = MutableStateFlow(false)
+    val isRunningAutoJob: StateFlow<Boolean> = _isRunningAutoJob.asStateFlow()
 
     private val _cloudSyncState = MutableStateFlow<CloudSyncState>(CloudSyncState.Loading)
     val cloudSyncState: StateFlow<CloudSyncState> = _cloudSyncState.asStateFlow()
@@ -186,6 +207,41 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 .collect { tickets ->
                     _cloudTickets.value = tickets
+                }
+        }
+
+        if (isAdmin) {
+            viewModelScope.launch {
+                cloudRepo.observeAllUsersForAdmin()
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        Log.w(TAG, "Cloud users stream warning: ${error.message}")
+                    }
+                    .collect { users ->
+                        _cloudUsers.value = users
+                    }
+            }
+        }
+
+        viewModelScope.launch {
+            cloudRepo.observeDailyDrops(isAdminMode = isAdmin)
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    Log.w(TAG, "Cloud daily drops stream warning: ${error.message}")
+                }
+                .collect { drops ->
+                    _cloudDailyDrops.value = drops
+                }
+        }
+
+        viewModelScope.launch {
+            cloudRepo.observeAppReleaseConfig()
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    Log.w(TAG, "Cloud app release config warning: ${error.message}")
+                }
+                .collect { cfg ->
+                    _cloudReleaseConfig.value = cfg
                 }
         }
     }
@@ -618,6 +674,95 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 cloudRepo.deleteTicket(ticketId)
             }
             _statusMessage.value = "Support ticket deleted."
+        }
+    }
+
+    // --- Self-Healing API Failover, Auto-Sticker Generator & App Update Pull Controls ---
+
+    fun runApiHealthCheckAndAutoSwitch() {
+        if (_isRunningAutoJob.value) return
+        recordAdminActivity()
+        viewModelScope.launch {
+            _isRunningAutoJob.value = true
+            try {
+                val healthyCount = RealMemeApiService().runFullApiHealthCheckAndAutoSwitch()
+                _statusMessage.value = "API Health Check complete: $healthyCount/6 live feeds healthy & auto-failover armed!"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusMessage.value = "API health check failed: ${e.localizedMessage ?: "Check connection"}"
+            } finally {
+                _isRunningAutoJob.value = false
+            }
+        }
+    }
+
+    fun triggerAutoCreateCustomPackNow() {
+        if (_isRunningAutoJob.value) return
+        recordAdminActivity()
+        viewModelScope.launch {
+            _isRunningAutoJob.value = true
+            try {
+                val result = AutoStickerEngine.runDailyAutoStickerDrop(
+                    context = appContext,
+                    repository = localRepo,
+                    realMemeApi = RealMemeApiService(),
+                    aiService = GeminiStickerService(),
+                    cloudRepo = cloudRepo,
+                    forceNow = true
+                )
+                val cloudSuffix = if (result.mirroredToCloud) " & pushed OTA to all users!" else ""
+                _statusMessage.value = "${result.summaryMessage}$cloudSuffix"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusMessage.value = "Auto sticker generation warning: ${e.localizedMessage ?: "Retry"}"
+            } finally {
+                _isRunningAutoJob.value = false
+            }
+        }
+    }
+
+    fun publishAppUpdateRelease(
+        versionCodeText: String,
+        versionName: String,
+        releaseNotes: String,
+        downloadUrl: String,
+        forceUpdate: Boolean
+    ) {
+        recordAdminActivity()
+        val parsedCode = versionCodeText.trim().toIntOrNull()
+        if (parsedCode == null || parsedCode < 1) {
+            _statusMessage.value = "Enter a valid numeric Version Code (e.g., 2)."
+            return
+        }
+        val cleanName = versionName.trim().ifBlank { "$parsedCode.0" }
+        val validatedUrl = SecurityUtils.validateSafeHttpsUrl(downloadUrl)
+            ?.takeIf { it.isNotBlank() }
+        if (validatedUrl == null) {
+            _statusMessage.value = "Enter a valid public https:// website or APK download link."
+            return
+        }
+        viewModelScope.launch {
+            _isRunningAutoJob.value = true
+            try {
+                val result = cloudRepo.publishAppReleaseConfig(
+                    latestVersionCode = parsedCode,
+                    latestVersionName = cleanName,
+                    releaseNotes = releaseNotes.trim().ifBlank {
+                        "New SigmaOG update available with fresh daily sticker packs and upgrades!"
+                    },
+                    downloadUrl = validatedUrl,
+                    forceUpdate = forceUpdate
+                )
+                result.onSuccess {
+                    _statusMessage.value = "Live Update Notice v$cleanName pushed! Users will see the download link automatically."
+                }.onFailure { err ->
+                    _statusMessage.value = "Update push requires signed-in Admin Google account (${err.localizedMessage ?: "Check auth"})."
+                }
+            } finally {
+                _isRunningAutoJob.value = false
+            }
         }
     }
 }

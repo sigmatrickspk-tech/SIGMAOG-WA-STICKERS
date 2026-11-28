@@ -28,7 +28,7 @@ object SeedPacksCatalog {
         val realPack = StickerPackEntity(
             id = realPackId,
             name = "Real Desi Memes (SFX)",
-            publisher = "SigmaOG Official",
+            publisher = AvatarStickerEngine.PACK_PUBLISHER_BRAND,
             category = "Real Memes",
             description = "Real photorealistic Desi meme reactions with real WAV meme sound effects (Vine Boom, Sad Violin, Airhorn, Sigma Phonk) & live animation!",
             isAnimated = true,

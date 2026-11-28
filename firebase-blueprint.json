@@ -422,6 +422,170 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CloudUserProfile": {
+      "title": "CloudUserProfile",
+      "description": "Persistent cloud account profile and lifetime stats synced per signed-in user so accounts survive reinstalls and device switches.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this account profile."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name (1-80 chars)."
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified account email address (0-120 chars)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional HTTPS profile photo URL or empty string."
+        },
+        "whatsappExportsCount": {
+          "type": "integer",
+          "description": "Total packs exported to WhatsApp."
+        },
+        "customStickersCount": {
+          "type": "integer",
+          "description": "Total custom AI/photo stickers created by this user."
+        },
+        "savedPacksCount": {
+          "type": "integer",
+          "description": "Total saved sticker packs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account record was first created."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user last logged in."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "email",
+        "photoUrl",
+        "whatsappExportsCount",
+        "customStickersCount",
+        "savedPacksCount",
+        "createdAt",
+        "lastLoginAt"
+      ]
+    },
+    "CloudDailyDrop": {
+      "title": "CloudDailyDrop",
+      "description": "Over-the-air daily auto-updating sticker pack delivered to all apps without requiring an APK update.",
+      "type": "object",
+      "properties": {
+        "packName": {
+          "type": "string",
+          "description": "Display name of the daily sticker pack (1-60 chars)."
+        },
+        "publisher": {
+          "type": "string",
+          "description": "Publisher name shown in WhatsApp (1-60 chars)."
+        },
+        "category": {
+          "type": "string",
+          "description": "Category label such as Daily Drop, Famous Memes, Desi Viral, Cute Cats, Auto Studio."
+        },
+        "description": {
+          "type": "string",
+          "description": "Short pack summary (0-240 chars)."
+        },
+        "dropDate": {
+          "type": "string",
+          "description": "ISO date stamp YYYY-MM-DD for daily auto-drop deduplication."
+        },
+        "heatScore": {
+          "type": "integer",
+          "description": "Popularity score from 0 to 100."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Whether this OTA drop is LIVE for all app users."
+        },
+        "syncedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the client or admin that published this daily drop."
+        },
+        "stickersJson": {
+          "type": "string",
+          "description": "Compact JSON array of sticker definitions (captionTop, captionBottom, imageUrl, sfxKey, emojis, accentHex)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the daily drop was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the daily drop was last updated."
+        }
+      },
+      "required": [
+        "packName",
+        "publisher",
+        "category",
+        "description",
+        "dropDate",
+        "heatScore",
+        "published",
+        "syncedByUid",
+        "stickersJson",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudAppReleaseConfig": {
+      "title": "CloudAppReleaseConfig",
+      "description": "Auto-update pull release metadata pushed from Admin Panel to alert users when a newer APK is available on the website.",
+      "type": "object",
+      "properties": {
+        "latestVersionCode": {
+          "type": "integer",
+          "description": "Latest available Android versionCode (1-999999)."
+        },
+        "latestVersionName": {
+          "type": "string",
+          "description": "Human-readable version label e.g. 2.0 (1-30 chars)."
+        },
+        "releaseNotes": {
+          "type": "string",
+          "description": "Short changelog describing what is new in the update (0-500 chars)."
+        },
+        "downloadUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Verified HTTPS website or APK download URL."
+        },
+        "forceUpdate": {
+          "type": "boolean",
+          "description": "Whether the update dialog encourages immediate updating."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the release config was last updated."
+        }
+      },
+      "required": [
+        "latestVersionCode",
+        "latestVersionName",
+        "releaseNotes",
+        "downloadUrl",
+        "forceUpdate",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -472,6 +636,24 @@
         "$ref": "#/entities/CloudStickerFolder"
       },
       "description": "Strictly owner-isolated custom user-defined folders grouping sticker packs in My Packs and Favorites."
+    },
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/CloudUserProfile"
+      },
+      "description": "Persistent cloud user account profile and lifetime stats isolated per user (and readable by verified admins)."
+    },
+    "/daily_drops/{dropId}": {
+      "schema": {
+        "$ref": "#/entities/CloudDailyDrop"
+      },
+      "description": "OTA daily auto-updating sticker packs delivered live to all signed-in users without APK updates."
+    },
+    "/app_config/{configId}": {
+      "schema": {
+        "$ref": "#/entities/CloudAppReleaseConfig"
+      },
+      "description": "Admin-managed app release configuration powering the in-app auto-update pull prompt and website download link."
     }
   }
 }
