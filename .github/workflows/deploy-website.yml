@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   pages: write
   id-token: write
 
@@ -17,75 +17,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  sync-readme-links:
-    name: Update README with Live Website & APK Links
+  check-pages-mode:
+    name: Check GitHub Pages Deployment Mode
     runs-on: ubuntu-latest
+    outputs:
+      build_type: ${{ steps.mode.outputs.build_type }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Replace placeholder URLs in README.md with real clickable repo links
+      - name: Detect configured GitHub Pages build type
+        id: mode
         env:
-          REPO_OWNER: ${{ github.repository_owner }}
-          REPO_NAME: ${{ github.event.repository.name }}
-          REPO_SLUG: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          python3 - <<'PY'
-          import os, re
-
-          owner = os.environ.get("REPO_OWNER", "").strip()
-          repo_name = os.environ.get("REPO_NAME", "").strip()
-          repo_slug = os.environ.get("REPO_SLUG", "").strip()
-          if not owner or not repo_name or not repo_slug:
-              raise SystemExit(0)
-
-          owner_lower = owner.lower()
-          if repo_name.lower() == f"{owner_lower}.github.io":
-              page_url = f"https://{owner_lower}.github.io/"
-          else:
-              page_url = f"https://{owner_lower}.github.io/{repo_name}/"
-
-          apk_url = f"https://github.com/{repo_slug}/releases/latest/download/SigmaOG-WA-Stickers.apk"
-          releases_url = f"https://github.com/{repo_slug}/releases/latest"
-
-          block = (
-              "<!-- LIVE_LINKS_START -->\n"
-              "## Open Live Website & Download Android App\n\n"
-              f"[![Open Live Website](https://img.shields.io/badge/Open_Live_Website-25D366?style=for-the-badge)]({page_url}) "
-              f"[![Download Android APK](https://img.shields.io/badge/Download_Android_APK-FFB300?style=for-the-badge)]({apk_url})\n\n"
-              f"- **Open Live Website:** [{page_url}]({page_url})\n"
-              f"- **Direct Android APK Download:** [{apk_url}]({apk_url})\n"
-              f"- **All APK Releases:** [{releases_url}]({releases_url})\n"
-              "<!-- LIVE_LINKS_END -->"
-          )
-
-          with open("README.md", "r", encoding="utf-8") as f:
-              text = f.read()
-
-          updated = re.sub(
-              r"<!-- LIVE_LINKS_START -->.*?<!-- LIVE_LINKS_END -->",
-              block,
-              text,
-              flags=re.DOTALL,
-          )
-          if updated != text:
-              with open("README.md", "w", encoding="utf-8") as f:
-                  f.write(updated)
-          PY
-          if ! git diff --quiet README.md; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add README.md
-            git commit -m "Update README with live website and APK download links [skip ci]"
-            git pull --rebase || true
-            git push
-          fi
+          BUILD_TYPE=$(gh api "repos/${{ github.repository }}/pages" --jq '.build_type' 2>/dev/null || echo "unconfigured")
+          echo "Detected GitHub Pages build_type: $BUILD_TYPE"
+          echo "build_type=$BUILD_TYPE" >> "$GITHUB_OUTPUT"
 
   deploy-website:
     name: Publish SigmaOG Website to GitHub Pages
-    needs: sync-readme-links
+    needs: check-pages-mode
+    if: needs.check-pages-mode.outputs.build_type == 'workflow'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -102,8 +52,6 @@ jobs:
 
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5
-        with:
-          enablement: true
 
       - name: Upload website artifact
         uses: actions/upload-pages-artifact@v3

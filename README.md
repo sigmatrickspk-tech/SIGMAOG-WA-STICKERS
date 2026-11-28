@@ -3,11 +3,11 @@
 <!-- LIVE_LINKS_START -->
 ## Open Live Website & Download Android App
 
-[![Open Live Website](https://img.shields.io/badge/Open_Live_Website-25D366?style=for-the-badge)](https://sigmatrickspk-tech.github.io/SIGMAOG-WA-STICKERS/) [![Download Android APK](https://img.shields.io/badge/Download_Android_APK-FFB300?style=for-the-badge)](https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest/download/SigmaOG-WA-Stickers.apk)
+[![Open Live Website](https://img.shields.io/badge/Open_Live_Website-25D366?style=for-the-badge)](https://sigmatrickspk-tech.github.io/SIGMAOG-WA-STICKERS/) [![Download Android APK](https://img.shields.io/badge/Download_Android_APK-FFB300?style=for-the-badge)](https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/raw/main/docs/downloads/SigmaOG-WA-Stickers.apk)
 
 - **Open Live Website:** [https://sigmatrickspk-tech.github.io/SIGMAOG-WA-STICKERS/](https://sigmatrickspk-tech.github.io/SIGMAOG-WA-STICKERS/)
-- **Direct Android APK Download:** [https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest/download/SigmaOG-WA-Stickers.apk](https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest/download/SigmaOG-WA-Stickers.apk)
-- **All APK Releases:** [https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest](https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest)
+- **Direct Android APK Download (Instant):** [https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/raw/main/docs/downloads/SigmaOG-WA-Stickers.apk](https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/raw/main/docs/downloads/SigmaOG-WA-Stickers.apk)
+- **GitHub Releases APK Mirror:** [https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest/download/SigmaOG-WA-Stickers.apk](https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest/download/SigmaOG-WA-Stickers.apk)
 <!-- LIVE_LINKS_END -->
 
 Android WhatsApp sticker pack creator featuring photorealistic Desi & viral meme packs, live internet memes, real meme sound effects & custom audio, interactive animations, AI Sticker Studio, an auto-sliding banner carousel, FAQ/Support desk, Google + Email/Password CAPTCHA Sign-In, and a PIN-locked Admin Panel with automatic Session Out.

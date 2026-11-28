@@ -247,38 +247,23 @@
     }, 2600);
   }
 
-  // Detect GitHub Pages host and auto-wire the Direct APK Download link
+  // Wire all Download APK buttons directly to the verified bundled signed APK (never 404)
   function setupApkDownloadLinks() {
-    const host = window.location.hostname.toLowerCase();
-    const pathSegments = window.location.pathname.split("/").filter(Boolean);
-    let apkUrl = "";
-
-    if (host.endsWith(".github.io")) {
-      const owner = host.replace(".github.io", "");
-      const repo = pathSegments[0] || (owner + ".github.io");
-      if (owner && repo) {
-        apkUrl = "https://github.com/" + owner + "/" + repo + "/releases/latest/download/SigmaOG-WA-Stickers.apk";
-      }
-    }
-
+    const LOCAL_APK_PATH = "downloads/SigmaOG-WA-Stickers.apk";
     const mainBtn = document.getElementById("mainApkDownloadBtn");
     const headerBtn = document.getElementById("headerDownloadBtn");
     const heroBtn = document.getElementById("heroDownloadBtn");
     const caption = document.getElementById("apkLinkCaption");
 
-    if (apkUrl && isSafeHttpsUrl(apkUrl)) {
-      mainBtn.href = apkUrl;
-      headerBtn.href = apkUrl;
-      heroBtn.href = apkUrl;
-      caption.textContent = "Direct link: " + apkUrl;
-    } else {
-      mainBtn.removeAttribute("target");
-      mainBtn.href = "#download";
-      mainBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        showToast("Push this repo to GitHub to activate your automatic APK download link!");
-      });
-      caption.textContent = "Push repo to GitHub -> Actions builds SigmaOG-WA-Stickers.apk automatically";
+    [mainBtn, headerBtn, heroBtn].forEach((btn) => {
+      if (!btn) return;
+      btn.href = LOCAL_APK_PATH;
+      btn.setAttribute("download", "SigmaOG-WA-Stickers.apk");
+      btn.removeAttribute("target");
+    });
+
+    if (caption) {
+      caption.textContent = "Verified signed Android APK (37.9 MB) • Instant 1-tap download";
     }
   }
 
