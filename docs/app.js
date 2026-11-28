@@ -6,16 +6,58 @@
   const STORAGE_SEEN_UPDATE_VERSION_KEY = "sigmaog_seen_floating_update_version";
   const STORAGE_CLAIMED_WEB_PACK_KEY = "sigmaog_web_claimed_pack_v1";
   const COOKIE_CLAIMED_WEB_PACK_NAME = "sigmaog_claimed_pack";
-  const SITE_APP_VERSION = "OG1.1.2";
+  const SITE_APP_VERSION = "OG1.1.3";
   const PACK_PUBLISHER_BRAND = "made by SIGMA OG 1 \u2022 SigmaOG WA Stickers";
+  const ANDROID_APP_PACKAGE = "com.aistudio.sigmaogstickers.k7m2x9";
 
   const WEB_STICKER_PACKS = [
+    {
+      id: "pack_daily_greetings_chat",
+      name: "Daily Greetings & Chat",
+      publisher: PACK_PUBLISHER_BRAND,
+      category: "Daily Chat",
+      badgeText: "NEW OG1.1.3",
+      description: "Everyday WhatsApp greetings: Assalamualaikum, Walaikum Assalam, I Love You, Hy, Good, OK, Sad, Crying & Laughing!",
+      trayEmoji: "\uD83D\uDC4B",
+      trayColor: "#25D366",
+      stickers: [
+        { emoji: "\uD83E\uDD32", captionTop: "ASSALAMUALAIKUM", captionBottom: "PEACE BE UPON YOU", emotionBadge: "SALAAM", accentColor: "#25D366", sfxKey: "vine_boom", sfxLabel: "Peace Chime" },
+        { emoji: "\uD83D\uDE4F", captionTop: "WALAIKUM ASSALAM", captionBottom: "KHAIR MUBARAK", emotionBadge: "REPLY", accentColor: "#00E5FF", sfxKey: "vine_boom", sfxLabel: "Warm Reply" },
+        { emoji: "\u2764\uFE0F", captionTop: "I LOVE YOU", captionBottom: "ALWAYS & FOREVER", emotionBadge: "LOVE", accentColor: "#FF3B8D", sfxKey: "airhorn", sfxLabel: "Love Pop" },
+        { emoji: "\uD83D\uDC4B", captionTop: "HY!", captionBottom: "KYA HAAL HAI?", emotionBadge: "HELLO", accentColor: "#FFB300", sfxKey: "rimshot", sfxLabel: "Hey Pop" },
+        { emoji: "\uD83D\uDC4D", captionTop: "GOOD", captionBottom: "AWESOME JOB!", emotionBadge: "GOOD", accentColor: "#25D366", sfxKey: "airhorn", sfxLabel: "Hype" },
+        { emoji: "\uD83D\uDC4C", captionTop: "OK", captionBottom: "DONE DEAL", emotionBadge: "OK", accentColor: "#00E5FF", sfxKey: "bruh", sfxLabel: "Confirm" },
+        { emoji: "\uD83D\uDE22", captionTop: "SAD", captionBottom: "NOT IN MOOD", emotionBadge: "SAD", accentColor: "#5C9CFF", sfxKey: "sad_moye", sfxLabel: "Sad Moye" },
+        { emoji: "\uD83D\uDE2D", captionTop: "CRYING", captionBottom: "DIL TOOT GAYA", emotionBadge: "CRYING", accentColor: "#A855F7", sfxKey: "sad_moye", sfxLabel: "Sad Violin" },
+        { emoji: "\uD83D\uDE02", captionTop: "LAUGHING", captionBottom: "HAHAHA TOO FUNNY", emotionBadge: "LAUGH", accentColor: "#FFB300", sfxKey: "rimshot", sfxLabel: "Ba-Dum-Tss" }
+      ]
+    },
+    {
+      id: "pack_all_emotions_emojis",
+      name: "All Emotions Emoji Pack",
+      publisher: PACK_PUBLISHER_BRAND,
+      category: "Emojis",
+      badgeText: "ALL EMOJIS",
+      description: "Complete expressive emoji stickers for every mood: Laughing, Crying, Love, Angry, Shocked, Cool, Thinking & Party!",
+      trayEmoji: "\uD83D\uDE02",
+      trayColor: "#FFB300",
+      stickers: [
+        { emoji: "\uD83D\uDE02", captionTop: "HAHAHAHA", captionBottom: "CAN'T STOP LAUGHING", emotionBadge: "LAUGH", accentColor: "#FFB300", sfxKey: "rimshot", sfxLabel: "Ba-Dum-Tss" },
+        { emoji: "\uD83D\uDE2D", captionTop: "SO SAD", captionBottom: "CRYING REAL TEARS", emotionBadge: "CRY", accentColor: "#5C9CFF", sfxKey: "sad_moye", sfxLabel: "Sad Moye" },
+        { emoji: "\uD83D\uDE0D", captionTop: "HEART EYES", captionBottom: "ABSOLUTELY LOVED IT", emotionBadge: "LOVE", accentColor: "#FF3B8D", sfxKey: "airhorn", sfxLabel: "Love Pop" },
+        { emoji: "\uD83D\uDE21", captionTop: "ANGRY MODE", captionBottom: "DON'T MESS WITH ME", emotionBadge: "ANGRY", accentColor: "#FF4444", sfxKey: "vine_boom", sfxLabel: "Vine Boom" },
+        { emoji: "\uD83D\uDE31", captionTop: "SHOCKED", captionBottom: "NO WAY BRO!", emotionBadge: "SHOCK", accentColor: "#00E5FF", sfxKey: "bruh", sfxLabel: "Bruh Drop" },
+        { emoji: "\uD83D\uDE0E", captionTop: "COOL VIBES", captionBottom: "SIGMA BOSS MODE", emotionBadge: "COOL", accentColor: "#25D366", sfxKey: "vine_boom", sfxLabel: "Vine Boom" },
+        { emoji: "\uD83E\uDD14", captionTop: "THINKING", captionBottom: "WAIT A SECOND...", emotionBadge: "HMM", accentColor: "#FFB300", sfxKey: "scratch", sfxLabel: "Scratch" },
+        { emoji: "\uD83E\uDD73", captionTop: "PARTY TIME", captionBottom: "CELEBRATION MODE!", emotionBadge: "PARTY", accentColor: "#FF3B8D", sfxKey: "airhorn", sfxLabel: "Airhorn" }
+      ]
+    },
     {
       id: "pack_sigmaog1_avatar_emotions",
       name: "SIGMA OG 1 Avatar \u2022 Emotions",
       publisher: PACK_PUBLISHER_BRAND,
       category: "Avatar & Emotions",
-      badgeText: "NEW OG1.1.2",
+      badgeText: "SIGMA AVATAR",
       description: "Expressive SIGMA OG 1 chibi avatar stickers covering Funny, Sad Moye, Sigma Boss & Full Hype reactions.",
       trayFile: "sigmaog_creator_avatar.jpg",
       stickers: [
@@ -1729,16 +1771,25 @@
         const tile = document.createElement("div");
         tile.className = "pack-mini-tile";
 
-        const img = document.createElement("img");
-        img.alt = stk.captionTop;
-        img.loading = "lazy";
-        bindAssetFallback(img, stk.file);
+        if (stk.emoji && !stk.file) {
+          const emojiArt = document.createElement("div");
+          emojiArt.className = "pack-emoji-thumb";
+          emojiArt.style.borderColor = stk.accentColor || "#25D366";
+          emojiArt.textContent = stk.emoji;
+          tile.appendChild(emojiArt);
+        } else {
+          const img = document.createElement("img");
+          img.alt = stk.captionTop;
+          img.loading = "lazy";
+          bindAssetFallback(img, stk.file);
+          tile.appendChild(img);
+        }
 
         const badge = document.createElement("span");
         badge.className = "pack-mini-badge";
         badge.textContent = stk.emotionBadge || stk.captionTop;
 
-        tile.append(img, badge);
+        tile.appendChild(badge);
         strip.appendChild(tile);
       });
 
@@ -1775,14 +1826,14 @@
         actionBtn.textContent = "Add Again to WhatsApp";
         actionBtn.addEventListener("click", () => {
           openPackPreviewModal(pack);
-          exportWebPackToWhatsApp(pack, "whatsapp", document.getElementById("packModalAddBtn"));
+          exportWebPackToWhatsApp(pack, "file", document.getElementById("packModalAddBtn"));
         });
       } else {
         actionBtn.className = "btn btn-whatsapp btn-sm pack-primary-btn";
         actionBtn.textContent = "Add to WhatsApp";
         actionBtn.addEventListener("click", () => {
           openPackPreviewModal(pack);
-          exportWebPackToWhatsApp(pack, "whatsapp", document.getElementById("packModalAddBtn"));
+          exportWebPackToWhatsApp(pack, "file", document.getElementById("packModalAddBtn"));
         });
       }
 
@@ -1850,13 +1901,13 @@
 
     if (dlFileBtn) {
       dlFileBtn.disabled = false;
-      dlFileBtn.textContent = isLocked ? "APK Required for File" : "Save .wastickers File";
+      dlFileBtn.textContent = isLocked ? "Download APK" : "Open in SigmaOG App";
     }
 
     if (footnote) {
       footnote.textContent = isLocked
         ? "You already used your 1 free web pack. Download the Android APK to unlock all packs and daily auto-drops."
-        : "Exports real 512\u00d7512 WebP stickers + .wastickers pack bundle straight to WhatsApp with 'made by SIGMAOG1' branding.";
+        : "Downloads a real WhatsApp .wastickers pack (zero image-sharing sheet) or opens SigmaOG App for instant 1-tap WhatsApp pack import.";
     }
 
     if (gridEl) {
@@ -1872,11 +1923,20 @@
         });
 
         const art = document.createElement("div");
-        art.className = "pack-modal-tile-art";
+        art.className = "pack-modal-tile-art" + (stk.emoji && !stk.file ? " pack-modal-tile-emoji-art" : "");
 
-        const img = document.createElement("img");
-        img.alt = stk.captionTop;
-        bindAssetFallback(img, stk.file);
+        if (stk.emoji && !stk.file) {
+          const emojiEl = document.createElement("div");
+          emojiEl.className = "pack-modal-emoji-glyph";
+          emojiEl.textContent = stk.emoji;
+          art.style.borderColor = stk.accentColor || "#25D366";
+          art.appendChild(emojiEl);
+        } else {
+          const img = document.createElement("img");
+          img.alt = stk.captionTop;
+          bindAssetFallback(img, stk.file);
+          art.appendChild(img);
+        }
 
         const capTop = document.createElement("div");
         capTop.className = "sticker-caption-top";
@@ -1886,7 +1946,7 @@
         capBottom.className = "sticker-caption-bottom";
         capBottom.textContent = stk.captionBottom;
 
-        art.append(img, capTop, capBottom);
+        art.append(capTop, capBottom);
 
         const row = document.createElement("div");
         row.className = "pack-modal-tile-label";
@@ -1991,72 +2051,119 @@
     canvas.height = size;
     const ctx = canvas.getContext("2d");
 
-    const img = await loadLocalAssetImage(stk.file);
     const pad = 22;
     const drawSide = size - pad * 2;
     const radius = Math.round(drawSide * 0.16);
+    const accent = stk.accentColor || "#25D366";
 
     // Outer die-cut sticker border
     ctx.save();
-    ctx.fillStyle = stk.accentColor || "#25D366";
+    ctx.fillStyle = accent;
     ctx.beginPath();
     ctx.roundRect(pad - 6, pad - 6, drawSide + 12, drawSide + 12, radius + 4);
     ctx.fill();
     ctx.restore();
 
-    // Clipped artwork
+    // Clipped artwork (Photo OR Glossy Emoji Card)
     ctx.save();
     ctx.beginPath();
     ctx.roundRect(pad, pad, drawSide, drawSide, radius);
     ctx.clip();
-    if (img) {
-      // Center-crop square draw
-      const minSide = Math.min(img.naturalWidth || size, img.naturalHeight || size);
-      const sx = Math.max(0, ((img.naturalWidth || size) - minSide) / 2);
-      const sy = Math.max(0, ((img.naturalHeight || size) - minSide) / 2);
-      ctx.drawImage(img, sx, sy, minSide, minSide, pad, pad, drawSide, drawSide);
-    } else {
-      ctx.fillStyle = "#18212c";
+
+    if (stk.emoji && !stk.file) {
+      const grad = ctx.createRadialGradient(size / 2, 180, 20, size / 2, size / 2, 310);
+      grad.addColorStop(0, "#243547");
+      grad.addColorStop(0.6, "#131C26");
+      grad.addColorStop(1, "#0B1016");
+      ctx.fillStyle = grad;
       ctx.fillRect(pad, pad, drawSide, drawSide);
+
+      // Glossy central halo behind emoji
+      ctx.fillStyle = accent + "2B";
+      ctx.beginPath();
+      ctx.arc(size / 2, 186, 108, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.font = "156px 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(stk.emoji, size / 2, 192);
+    } else {
+      const img = await loadLocalAssetImage(stk.file);
+      if (img) {
+        const minSide = Math.min(img.naturalWidth || size, img.naturalHeight || size);
+        const sx = Math.max(0, ((img.naturalWidth || size) - minSide) / 2);
+        const sy = Math.max(0, ((img.naturalHeight || size) - minSide) / 2);
+        ctx.drawImage(img, sx, sy, minSide, minSide, pad, pad, drawSide, drawSide);
+      } else {
+        ctx.fillStyle = "#18212c";
+        ctx.fillRect(pad, pad, drawSide, drawSide);
+      }
+      // Subtle top & bottom readability vignettes (keeps center face crystal clear)
+      const topGrad = ctx.createLinearGradient(0, pad, 0, pad + 130);
+      topGrad.addColorStop(0, "rgba(8,12,16,0.68)");
+      topGrad.addColorStop(1, "rgba(8,12,16,0)");
+      ctx.fillStyle = topGrad;
+      ctx.fillRect(pad, pad, drawSide, 130);
+
+      const botGrad = ctx.createLinearGradient(0, size - 150, 0, size - pad);
+      botGrad.addColorStop(0, "rgba(8,12,16,0)");
+      botGrad.addColorStop(1, "rgba(8,12,16,0.78)");
+      ctx.fillStyle = botGrad;
+      ctx.fillRect(pad, size - 150, drawSide, 150);
     }
     ctx.restore();
 
-    // Optional emotion badge pill (for SIGMA OG 1 Avatar pack)
-    if (stk.emotionBadge) {
+    // Optional emotion badge pill at very top (only on photo avatar stickers so it never collides)
+    if (stk.emotionBadge && stk.file) {
       ctx.save();
-      ctx.font = "900 22px 'Outfit', system-ui, sans-serif";
-      const badgeW = ctx.measureText(stk.emotionBadge).width + 28;
+      ctx.font = "900 20px 'Outfit', system-ui, sans-serif";
+      const badgeW = Math.min(280, ctx.measureText(stk.emotionBadge).width + 26);
       const bx = Math.round((size - badgeW) / 2);
       const by = 28;
-      ctx.fillStyle = stk.accentColor || "#25D366";
+      ctx.fillStyle = accent;
       ctx.beginPath();
-      ctx.roundRect(bx, by, badgeW, 34, 17);
+      ctx.roundRect(bx, by, badgeW, 30, 15);
       ctx.fill();
       ctx.fillStyle = "#080C10";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(stk.emotionBadge, size / 2, by + 18);
+      ctx.fillText(stk.emotionBadge, size / 2, by + 16);
       ctx.restore();
     }
 
-    const drawOutlinedCaption = (text, y, fill) => {
+    // Auto-fitting zero-overlap caption renderer (strictly keeps top & bottom separated above watermark!)
+    const drawFittedOutlinedCaption = (text, y, fill, maxFontPx) => {
       const clean = (text || "").trim().toUpperCase();
       if (!clean) return;
       ctx.save();
-      ctx.font = "900 40px 'Outfit', system-ui, sans-serif";
+      let fontPx = maxFontPx || 36;
+      const maxWidth = size - 76;
+      while (fontPx > 20) {
+        ctx.font = "900 " + fontPx + "px 'Outfit', system-ui, sans-serif";
+        if (ctx.measureText(clean).width <= maxWidth) break;
+        fontPx -= 2;
+      }
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.lineWidth = 10;
+      ctx.lineWidth = Math.max(6, Math.round(fontPx * 0.24));
       ctx.lineJoin = "round";
       ctx.strokeStyle = "#080C10";
-      ctx.strokeText(clean, size / 2, y, size - 60);
+      ctx.strokeText(clean, size / 2, y, maxWidth);
       ctx.fillStyle = fill;
-      ctx.fillText(clean, size / 2, y, size - 60);
+      ctx.fillText(clean, size / 2, y, maxWidth);
       ctx.restore();
     };
 
-    drawOutlinedCaption(stk.captionTop, stk.emotionBadge ? 92 : 70, "#FFFFFF");
-    drawOutlinedCaption(stk.captionBottom, size - 68, "#FFB300");
+    if (stk.emoji && !stk.file) {
+      // Emoji layout: Emoji occupies y=80..290, Top text at y=346, Bottom text at y=408, Watermark at y=476
+      drawFittedOutlinedCaption(stk.captionTop, 346, "#FFFFFF", 38);
+      drawFittedOutlinedCaption(stk.captionBottom, 408, "#FFB300", 28);
+    } else {
+      // Photo layout: Top text at y=86 (or 66), center 140..365 completely clear, Bottom text at y=418, Watermark at y=476
+      drawFittedOutlinedCaption(stk.captionTop, stk.emotionBadge ? 88 : 66, "#FFFFFF", 36);
+      drawFittedOutlinedCaption(stk.captionBottom, 418, "#FFB300", 30);
+    }
     drawSigmaWatermarkOnCanvas(ctx, size);
 
     const blob = await new Promise((resolve) => {
@@ -2074,26 +2181,38 @@
     return { blob, bytes: new Uint8Array(arrayBuf), mime, ext };
   }
 
-  async function renderPackTrayPng(trayFile) {
+  async function renderPackTrayPng(pack) {
     const size = 96;
     const canvas = document.createElement("canvas");
     canvas.width = size;
     canvas.height = size;
     const ctx = canvas.getContext("2d");
-    const img = await loadLocalAssetImage(trayFile);
 
     ctx.save();
     ctx.beginPath();
     ctx.roundRect(4, 4, size - 8, size - 8, 22);
     ctx.clip();
-    if (img) {
-      const minSide = Math.min(img.naturalWidth || size, img.naturalHeight || size);
-      const sx = Math.max(0, ((img.naturalWidth || size) - minSide) / 2);
-      const sy = Math.max(0, ((img.naturalHeight || size) - minSide) / 2);
-      ctx.drawImage(img, sx, sy, minSide, minSide, 4, 4, size - 8, size - 8);
-    } else {
-      ctx.fillStyle = "#25D366";
+    if (pack && pack.trayEmoji && !pack.trayFile) {
+      ctx.fillStyle = "#121A24";
       ctx.fillRect(0, 0, size, size);
+      ctx.strokeStyle = pack.trayColor || "#25D366";
+      ctx.lineWidth = 5;
+      ctx.strokeRect(5, 5, size - 10, size - 10);
+      ctx.font = "54px 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(pack.trayEmoji, size / 2, size / 2 + 2);
+    } else {
+      const img = pack && pack.trayFile ? await loadLocalAssetImage(pack.trayFile) : null;
+      if (img) {
+        const minSide = Math.min(img.naturalWidth || size, img.naturalHeight || size);
+        const sx = Math.max(0, ((img.naturalWidth || size) - minSide) / 2);
+        const sy = Math.max(0, ((img.naturalHeight || size) - minSide) / 2);
+        ctx.drawImage(img, sx, sy, minSide, minSide, 4, 4, size - 8, size - 8);
+      } else {
+        ctx.fillStyle = "#25D366";
+        ctx.fillRect(0, 0, size, size);
+      }
     }
     ctx.restore();
 
@@ -2214,12 +2333,38 @@
     setTimeout(() => URL.revokeObjectURL(url), 2500);
   }
 
-  async function exportWebPackToWhatsApp(pack, mode, triggerBtn) {
+  function buildSigmaOgAppDeepLink(packId) {
+    const cleanId = String(packId || "pack_daily_greetings_chat").replace(/[^a-zA-Z0-9_-]/g, "");
+    const isAndroid = /android/i.test(navigator.userAgent || "");
+    if (isAndroid) {
+      return (
+        "intent://pack/" +
+        encodeURIComponent(cleanId) +
+        "?action=add#Intent;scheme=sigmaog;package=" +
+        ANDROID_APP_PACKAGE +
+        ";S.browser_fallback_url=" +
+        encodeURIComponent(DIRECT_APK_URL) +
+        ";end"
+      );
+    }
+    return "sigmaog://pack/" + encodeURIComponent(cleanId) + "?action=add";
+  }
+
+  async function exportWebPackToWhatsApp(pack, mode) {
     if (!pack || isExportingWebPack) return;
 
     // Strictly enforce 1 Free Web Pack limit before exporting any second pack
     if (isPackLockedByWebLimit(pack.id)) {
       openApkGateModal(pack);
+      return;
+    }
+
+    // Native 1-tap Android app bridge -> opens SigmaOG App and triggers real WhatsApp ENABLE_STICKER_PACK dialog
+    if (mode === "app") {
+      saveClaimedWebPackId(pack.id);
+      renderWebPacksGrid();
+      showToast("Opening '" + pack.name + "' in SigmaOG App to add directly to WhatsApp...");
+      window.location.href = buildSigmaOgAppDeepLink(pack.id);
       return;
     }
 
@@ -2229,11 +2374,11 @@
     const dlFileBtn = document.getElementById("packModalDownloadFileBtn");
     if (addBtn) addBtn.disabled = true;
     if (dlFileBtn) dlFileBtn.disabled = true;
-    if (addBtnLabel) addBtnLabel.textContent = "Building WhatsApp Pack...";
+    if (addBtnLabel) addBtnLabel.textContent = "Building WhatsApp Sticker Pack...";
 
     try {
       setPackProgress(12, "Preparing 96\u00d796 tray icon...");
-      const trayPngBytes = await renderPackTrayPng(pack.trayFile);
+      const trayPngBytes = await renderPackTrayPng(pack);
 
       const renderedStickers = [];
       for (let i = 0; i < pack.stickers.length; i++) {
@@ -2243,7 +2388,7 @@
         renderedStickers.push(item);
       }
 
-      setPackProgress(90, "Packing real .wastickers WhatsApp bundle...");
+      setPackProgress(92, "Building genuine .wastickers WhatsApp Pack...");
       const zipEntries = [
         { name: "title.txt", data: pack.name },
         { name: "author.txt", data: pack.publisher },
@@ -2261,72 +2406,21 @@
       const wastickersFileName = "SigmaOG_" + safePackSlug + ".wastickers";
       const wastickersBlob = new Blob([zipBytes], { type: "application/octet-stream" });
 
-      setPackProgress(100, "Pack Ready! Sending to WhatsApp...");
+      setPackProgress(100, "WhatsApp Sticker Pack Ready! (Zero photo-sharing)");
+      // NEVER call navigator.share({ files }) — that sends photos to chat instead of adding a real sticker pack!
+      // Always deliver a real .wastickers WhatsApp Sticker Pack bundle (plus native app deep-link option).
+      triggerBlobFileDownload(wastickersBlob, wastickersFileName);
 
-      if (mode === "file") {
-        triggerBlobFileDownload(wastickersBlob, wastickersFileName);
-        saveClaimedWebPackId(pack.id);
-        playMemeSfx("vine_boom");
-        renderWebPacksGrid();
-        showToast("Saved " + wastickersFileName + "! Open it to import into WhatsApp. Get APK for more packs!");
-        openPackPreviewModal(pack);
-        return;
-      }
-
-      // Primary mode: Real WhatsApp delivery via Web Share API (512x512 WebP stickers) + .wastickers bundle
-      const webpFiles = renderedStickers.map((item, idx) => {
-        return new File([item.blob], safePackSlug + "_" + (idx + 1) + "." + item.ext, {
-          type: item.mime
-        });
-      });
-
-      let deliveredViaShare = false;
-      if (
-        typeof navigator.share === "function" &&
-        typeof navigator.canShare === "function" &&
-        navigator.canShare({ files: webpFiles })
-      ) {
-        try {
-          await navigator.share({
-            title: pack.name,
-            text: pack.name + " \u2022 " + pack.publisher,
-            files: webpFiles
-          });
-          deliveredViaShare = true;
-        } catch (err) {
-          if (err && err.name === "AbortError") {
-            // User cancelled share sheet — do NOT burn their 1 free web pack!
-            setPackProgress(0, "Cancelled — your 1 free web pack is still available.");
-            showToast("Cancelled — your 1 free web pack is still available!");
-            return;
-          }
-        }
-      }
-
-      if (!deliveredViaShare) {
-        // Desktop / browsers without file share: download genuine .wastickers pack + open WhatsApp link
-        triggerBlobFileDownload(wastickersBlob, wastickersFileName);
-        const waShareMsg =
-          pack.name +
-          " (" +
-          pack.publisher +
-          ") — Download SigmaOG WA Stickers APK for all packs: https://sigmaog-wa-stickers.vercel.app/?pack=" +
-          encodeURIComponent(pack.id);
-        launchWhatsAppDeepLink(waShareMsg);
-      }
-
-      // Consume the 1 free web pack credit now that export succeeded
+      // Consume the 1 free web pack credit now that pack export succeeded
       saveClaimedWebPackId(pack.id);
       playMemeSfx("vine_boom");
       renderWebPacksGrid();
       openPackPreviewModal(pack);
       showToast(
-        deliveredViaShare
-          ? "'" + pack.name + "' sent to WhatsApp! Download the APK to unlock the other 5+ packs."
-          : "Downloaded " + wastickersFileName + " & opened WhatsApp! Get the APK to unlock more packs."
+        "Saved '" + wastickersFileName + "' WhatsApp Sticker Pack! Open it (or install SigmaOG APK) to add in 1 tap."
       );
     } catch (err) {
-      showToast("Could not export pack right now — tap Save .wastickers File or download the Android APK.");
+      showToast("Could not build pack right now — download the SigmaOG Android APK for instant 1-tap Add to WhatsApp.");
     } finally {
       isExportingWebPack = false;
       if (addBtn) addBtn.disabled = false;
@@ -2338,7 +2432,7 @@
           addBtnLabel.textContent = isLocked
             ? "Download APK to Unlock This Pack"
             : isClaimed
-              ? "Re-Export Pack to WhatsApp"
+              ? "Download Pack Again (.wastickers)"
               : "Add Pack to WhatsApp (1 Free Web Pack)";
         }
       }
@@ -2360,13 +2454,13 @@
     if (packAddBtn) {
       packAddBtn.addEventListener("click", () => {
         if (!currentModalPack) return;
-        exportWebPackToWhatsApp(currentModalPack, "whatsapp", packAddBtn);
+        exportWebPackToWhatsApp(currentModalPack, "file");
       });
     }
     if (packDlBtn) {
       packDlBtn.addEventListener("click", () => {
         if (!currentModalPack) return;
-        exportWebPackToWhatsApp(currentModalPack, "file", packDlBtn);
+        exportWebPackToWhatsApp(currentModalPack, "app");
       });
     }
 

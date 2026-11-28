@@ -118,6 +118,7 @@ fun DiscoverScreen(
     activeBanners: List<AdBannerEntity>,
     realInternetMemes: List<RealInternetMeme>,
     isLoadingRealMemes: Boolean,
+    liveAutoPackStatus: String? = null,
     savingMemeId: String?,
     searchQuery: String,
     selectedFilter: DiscoverFilter,
@@ -153,6 +154,22 @@ fun DiscoverScreen(
 ) {
     val carouselItems = remember(activeBanners) {
         activeBanners.map { it.toCarouselBannerItem() }
+    }
+    val archivedLivePacks = remember(packs) {
+        packs.filter { p ->
+            p.pack.id.startsWith("live_net_vol_") ||
+                p.pack.category.equals("Live Internet", ignoreCase = true)
+        }.sortedByDescending { it.pack.createdAt }
+    }
+    val archivedLivePackIds = remember(archivedLivePacks) {
+        archivedLivePacks.map { it.pack.id }.toSet()
+    }
+    val remainingPacks = remember(packs, archivedLivePackIds, searchQuery, selectedFilter) {
+        if (searchQuery.isBlank() && selectedFilter == DiscoverFilter.ALL && archivedLivePackIds.isNotEmpty()) {
+            packs.filter { it.pack.id !in archivedLivePackIds }
+        } else {
+            packs
+        }
     }
 
     Box(
@@ -253,12 +270,13 @@ fun DiscoverScreen(
                 }
             }
 
-            // Live Real Internet Memes Strip (collapses cleanly when searching by keyword)
+            // Live Real Internet Memes Strip (newest stay on top; older auto-pack below into 12-sticker packs!)
             if (searchQuery.isBlank()) {
                 item(key = "live_real_memes_section") {
                     LiveRealInternetMemesSection(
                         memes = realInternetMemes,
                         isLoading = isLoadingRealMemes,
+                        autoPackStatus = liveAutoPackStatus,
                         savingMemeId = savingMemeId,
                         isExportingPack = isExportingLivePack,
                         onRefresh = onRefreshRealMemes,
@@ -267,6 +285,45 @@ fun DiscoverScreen(
                         onPreviewAudio = onPreviewRealMemeAudio,
                         onSaveAsSticker = onSaveRealMemeAsSticker
                     )
+                }
+
+                // Permanent Auto-Packed Live Internet WhatsApp Packs right below the top strip (previous stickers NEVER vanish!)
+                if (archivedLivePacks.isNotEmpty() && selectedFilter == DiscoverFilter.ALL) {
+                    item(key = "archived_live_packs_header") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Saved Live Internet Packs (${archivedLivePacks.size})",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "Previous & auto-packed live stickers ready to Add to WhatsApp",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = WhatsAppEmerald
+                                )
+                            }
+                        }
+                    }
+
+                    items(archivedLivePacks, key = { "live_archive_${it.pack.id}" }) { livePack ->
+                        StickerPackCard(
+                            packWithStickers = livePack,
+                            downloadProgress = downloadProgressMap[livePack.pack.id],
+                            playingStickerId = playingStickerId,
+                            onOpenPack = { onOpenPack(livePack.pack.id) },
+                            onAddToWhatsApp = { onAddToWhatsApp(livePack) },
+                            onDownloadOffline = { onDownloadOffline(livePack.pack.id) },
+                            onStickerTap = onStickerTap,
+                            favoriteStickerIds = favoriteStickerIds,
+                            onToggleFavorite = onToggleFavorite,
+                            onCopyPackLink = { onCopyPackLink(livePack) }
+                        )
+                    }
                 }
             }
 
@@ -305,6 +362,7 @@ fun DiscoverScreen(
                             val chipIcon = when (filter) {
                                 DiscoverFilter.FOR_YOU -> Icons.Default.AutoAwesome
                                 DiscoverFilter.ALL -> Icons.Default.GridView
+                                DiscoverFilter.LIVE_INTERNET -> Icons.Default.Public
                                 DiscoverFilter.TRENDING -> Icons.Default.Whatshot
                                 DiscoverFilter.ANIMATED -> Icons.Default.Bolt
                                 DiscoverFilter.MEMES -> Icons.Default.Mood
@@ -574,7 +632,7 @@ fun DiscoverScreen(
                 }
             }
 
-            if (packs.isEmpty()) {
+            if (remainingPacks.isEmpty() && archivedLivePacks.isEmpty()) {
                 item(key = "empty_discover") {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -619,7 +677,7 @@ fun DiscoverScreen(
                     }
                 }
             } else {
-                items(packs, key = { it.pack.id }) { packWithStickers ->
+                items(remainingPacks, key = { it.pack.id }) { packWithStickers ->
                     StickerPackCard(
                         packWithStickers = packWithStickers,
                         downloadProgress = downloadProgressMap[packWithStickers.pack.id],
@@ -923,6 +981,7 @@ private fun RecentlyUsedStickersSection(
 private fun LiveRealInternetMemesSection(
     memes: List<RealInternetMeme>,
     isLoading: Boolean,
+    autoPackStatus: String? = null,
     savingMemeId: String?,
     isExportingPack: Boolean,
     onRefresh: () -> Unit,
@@ -951,14 +1010,18 @@ private fun LiveRealInternetMemesSection(
                 )
                 Column {
                     Text(
-                        text = "Live Real Internet Memes",
+                        text = if (memes.isNotEmpty()) {
+                            "Live Internet Stickers (${memes.size} Fresh)"
+                        } else {
+                            "Live Internet Stickers"
+                        },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Preview online or add directly to WhatsApp in 1 click",
+                        text = "Auto-updates on every open • Old stickers saved in WA packs below",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1027,6 +1090,34 @@ private fun LiveRealInternetMemesSection(
             }
         }
 
+        if (!autoPackStatus.isNullOrBlank()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = WhatsAppEmerald.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = WhatsAppEmerald
+                    )
+                    Text(
+                        text = autoPackStatus,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = WhatsAppEmerald,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
         if (memes.isEmpty() && !isLoading) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -1040,7 +1131,7 @@ private fun LiveRealInternetMemesSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Tap refresh to load live internet memes.",
+                        text = "Tap refresh to load live internet stickers.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1051,7 +1142,7 @@ private fun LiveRealInternetMemesSection(
             }
         } else {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(memes.take(14), key = { it.id }) { meme ->
+                items(memes.take(20), key = { it.id }) { meme ->
                     val isSaving = savingMemeId == meme.id
                     Card(
                         modifier = Modifier

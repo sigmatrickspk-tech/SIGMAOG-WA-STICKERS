@@ -62,9 +62,11 @@ function validTicketPayload(uid, overrides = {}) {
   return {
     userId: uid,
     userName: 'Ali',
+    userEmail: 'ali@example.com',
     category: 'Sticker Request',
     subject: 'Add more cricket memes',
     message: 'Please add live match celebration stickers with stadium crowd audio.',
+    attachmentBase64: '/9j/4AAQSkZJRgABAQAAAQABAAD/',
     adminReply: '',
     status: 'OPEN',
     createdAt: ts,
@@ -289,7 +291,7 @@ test('5. Schema hardening blocks ghost fields, immutable createdAt mutation, fut
   await assertFails(packRef.update({ createdAt: new Date(1000), updatedAt: nowDate() }));
 });
 
-test('6. Support tickets enforce strict cross-user isolation and admin-only replies', async () => {
+test('6. Support tickets enforce strict cross-user isolation, screenshot/email validation, and admin-only lifecycle transitions', async () => {
   const user1Db = testEnv.authenticatedContext('user_1', { email: 'u1@example.com', email_verified: true }).firestore(DATABASE_ID);
   const user2Db = testEnv.authenticatedContext('user_2', { email: 'u2@example.com', email_verified: true }).firestore(DATABASE_ID);
   const adminDb = testEnv.authenticatedContext('admin_uid', { email: ADMIN_EMAIL, email_verified: true }).firestore(DATABASE_ID);
@@ -298,14 +300,59 @@ test('6. Support tickets enforce strict cross-user isolation and admin-only repl
   await assertSucceeds(tktRef1.set(validTicketPayload('user_1')));
   await assertSucceeds(user1Db.collection('support_tickets').where('userId', '==', 'user_1').get());
 
+  // Cross-user isolation & invalid user-set statuses fail
   await assertFails(user2Db.collection('support_tickets').doc('tkt_user1_1').get());
   await assertFails(user2Db.collection('support_tickets').doc('tkt_fake').set(validTicketPayload('user_1')));
   await assertFails(user1Db.collection('support_tickets').doc('tkt_resolved').set(validTicketPayload('user_1', { status: 'RESOLVED' })));
+  await assertFails(user1Db.collection('support_tickets').doc('tkt_inprog').set(validTicketPayload('user_1', { status: 'IN_PROGRESS' })));
+  await assertFails(user1Db.collection('support_tickets').doc('tkt_conf').set(validTicketPayload('user_1', { status: 'CONFIRMED' })));
   await assertFails(tktRef1.update({ adminReply: 'self reply', status: 'REPLIED', updatedAt: nowDate() }));
 
+  // Oversized screenshot base64 (> 80000 chars) fails
+  await assertFails(user1Db.collection('support_tickets').doc('tkt_huge').set(validTicketPayload('user_1', { attachmentBase64: 'A'.repeat(80001) })));
+
+  // Admin can list tickets and transition through IN_PROGRESS -> REPLIED -> CONFIRMED / STOPPED / CANCELLED
   await assertSucceeds(adminDb.collection('support_tickets').get());
-  await assertSucceeds(adminDb.collection('support_tickets').doc('tkt_user1_1').update({
+  const adminTktRef = adminDb.collection('support_tickets').doc('tkt_user1_1');
+  await assertSucceeds(adminTktRef.update({
+    adminReply: 'Reviewing your screenshot and checking pack details now.',
+    status: 'IN_PROGRESS',
+    updatedAt: nowDate(),
+  }));
+  await assertSucceeds(adminTktRef.update({
     adminReply: 'Added cricket meme pack with stadium crowd audio!',
+    status: 'REPLIED',
+    updatedAt: nowDate(),
+  }));
+  await assertSucceeds(adminTktRef.update({
+    adminReply: 'Confirmed fixed and live.',
+    status: 'CONFIRMED',
+    updatedAt: nowDate(),
+  }));
+  await assertSucceeds(adminTktRef.update({
+    adminReply: 'Paused pending follow-up.',
+    status: 'STOPPED',
+    updatedAt: nowDate(),
+  }));
+  await assertSucceeds(adminTktRef.update({
+    adminReply: 'Cancelled duplicate ticket.',
+    status: 'CANCELLED',
+    updatedAt: nowDate(),
+  }));
+
+  // Admin CANNOT mutate user-authored fields (userEmail, attachmentBase64, subject, message)
+  await assertFails(adminTktRef.update({
+    userEmail: 'tampered@example.com',
+    status: 'REPLIED',
+    updatedAt: nowDate(),
+  }));
+  await assertFails(adminTktRef.update({
+    attachmentBase64: 'tampered',
+    status: 'REPLIED',
+    updatedAt: nowDate(),
+  }));
+  await assertFails(adminTktRef.update({
+    subject: 'Tampered subject',
     status: 'REPLIED',
     updatedAt: nowDate(),
   }));

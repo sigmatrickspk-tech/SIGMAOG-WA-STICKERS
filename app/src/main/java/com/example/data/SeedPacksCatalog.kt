@@ -131,7 +131,7 @@ object SeedPacksCatalog {
         val pack1 = StickerPackEntity(
             id = pack1Id,
             name = "Kya Bolti Public",
-            publisher = "SigmaOG Studio",
+            publisher = AvatarStickerEngine.PACK_PUBLISHER_BRAND,
             category = "Desi Memes",
             description = "Iconic Mumbai-Karachi street hype voiced Vinglish stickers with real DJ Airhorn & Vine Boom audio.",
             isAnimated = true,
@@ -234,7 +234,7 @@ object SeedPacksCatalog {
         val pack2 = StickerPackEntity(
             id = pack2Id,
             name = "Chai & Biryani Vibes",
-            publisher = "SigmaOG Studio",
+            publisher = AvatarStickerEngine.PACK_PUBLISHER_BRAND,
             category = "Desi Memes",
             description = "Real Desi photo memes — cutting chai, biryani love, Lahore-Karachi-Delhi daily classics with real audio.",
             isAnimated = true,
@@ -337,7 +337,7 @@ object SeedPacksCatalog {
         val pack3 = StickerPackEntity(
             id = pack3Id,
             name = "SigmaOG Roast",
-            publisher = "SigmaOG Studio",
+            publisher = AvatarStickerEngine.PACK_PUBLISHER_BRAND,
             category = "Savage Roast",
             description = "Ultimate Sigma mindset & savage Vinglish group-chat comebacks with Phonk & Vine Boom SFX.",
             isAnimated = true,
@@ -441,6 +441,172 @@ object SeedPacksCatalog {
             pack1 to pack1Stickers,
             pack2 to pack2Stickers,
             pack3 to pack3Stickers
+        )
+    }
+
+    /**
+     * Essential Daily Greetings (Assalamualaikum, Walaikum Assalam, I Love U, Hy, Good, OK, Sad, Crying, Laughing),
+     * All-Emotions Emoji Pack, and True Animated Emojis & Greetings pack.
+     */
+    fun buildEssentialGreetingAndEmojiPacks(): List<Pair<StickerPackEntity, List<StickerEntity>>> {
+        val now = System.currentTimeMillis()
+
+        // 1. Daily Greetings & General Chat Pack (12 stickers)
+        val greetPackId = "pack_daily_greetings_chat"
+        val greetPack = StickerPackEntity(
+            id = greetPackId,
+            name = "Daily Greetings & Chat",
+            publisher = AvatarStickerEngine.PACK_PUBLISHER_BRAND,
+            category = "Greetings & Chat",
+            description = "Everyday WhatsApp chat essentials: Assalamualaikum, Walaikum Assalam, I Love U, Hy, Good, OK, Sad, Crying, Laughing & more!",
+            isAnimated = false,
+            isVoiced = false,
+            isTrending = true,
+            trendSource = "Daily Essentials",
+            trendHeatScore = 100,
+            isDownloadedOffline = true,
+            coverDrawableName = "",
+            createdAt = now + 2600
+        )
+        data class StickerSpec(
+            val top: String,
+            val bottom: String,
+            val emojis: String,
+            val accent: String,
+            val anim: StickerAnimationStyle,
+            val sfx: MemeSoundEffect
+        )
+        val greetSpecs = listOf(
+            StickerSpec("ASSALAMUALAIKUM", "PEACE & BLESSINGS", "🤲,✨,🌙", "#25D366", StickerAnimationStyle.PULSE, MemeSoundEffect.CHAI_CHIME),
+            StickerSpec("WALAIKUM ASSALAM", "KAISE HO BRO?", "✨,🤝,💚", "#10B981", StickerAnimationStyle.BOUNCE, MemeSoundEffect.CHAI_CHIME),
+            StickerSpec("I LOVE YOU", "ALWAYS & FOREVER", "❤️,🥰,💖", "#FF3B8D", StickerAnimationStyle.PULSE, MemeSoundEffect.CHAI_CHIME),
+            StickerSpec("HY!", "HELLO THERE!", "👋,😊,✨", "#00E5FF", StickerAnimationStyle.WOBBLE, MemeSoundEffect.AIRHORN_HYPE),
+            StickerSpec("GOOD", "VERY NICE!", "👍,⭐,💚", "#25D366", StickerAnimationStyle.BOUNCE, MemeSoundEffect.CRICKET_ROAR),
+            StickerSpec("OK", "DONE & SET", "👌,✅,⚡", "#FFB300", StickerAnimationStyle.SPIN_POP, MemeSoundEffect.VINE_BOOM),
+            StickerSpec("SAD", "FEELING LOW", "🥺,💔,🌧️", "#3B82F6", StickerAnimationStyle.WOBBLE, MemeSoundEffect.SAD_VIOLIN_MOYE),
+            StickerSpec("CRYING", "TOO EMOTIONAL", "😭,💧,💔", "#00B4D8", StickerAnimationStyle.GLITCH_SHAKE, MemeSoundEffect.SAD_VIOLIN_MOYE),
+            StickerSpec("LAUGHING", "HAHA SO FUNNY", "😂,🤣,💀", "#FFB300", StickerAnimationStyle.BOUNCE, MemeSoundEffect.COMEDY_DRUM),
+            StickerSpec("THANK YOU", "SHUKRIYA!", "🙏,💐,✨", "#A855F7", StickerAnimationStyle.PULSE, MemeSoundEffect.CHAI_CHIME),
+            StickerSpec("GOOD MORNING", "HAVE A GREAT DAY", "☀️,🌻,☕", "#F59E0B", StickerAnimationStyle.BOUNCE, MemeSoundEffect.CHAI_CHIME),
+            StickerSpec("GOOD NIGHT", "SWEET DREAMS", "🌙,⭐,😴", "#6366F1", StickerAnimationStyle.PULSE, MemeSoundEffect.CHAI_CHIME)
+        )
+        val greetStickers = greetSpecs.mapIndexed { idx, spec ->
+            StickerEntity(
+                id = "${greetPackId}_${idx + 1}",
+                packId = greetPackId,
+                fileName = "greet_${idx + 1}.webp",
+                captionTop = spec.top,
+                captionBottom = spec.bottom,
+                voiceText = spec.top,
+                soundEffectKey = spec.sfx.key,
+                emojis = spec.emojis,
+                animationStyle = spec.anim.name,
+                accentColorHex = spec.accent,
+                bgDrawableName = "",
+                orderIndex = idx
+            )
+        }
+
+        // 2. All Emotions Emoji Pack (16 stickers covering every emotion & reaction)
+        val emojiPackId = "pack_all_emotions_emojis"
+        val emojiPack = StickerPackEntity(
+            id = emojiPackId,
+            name = "All Emotions Emoji Pack",
+            publisher = AvatarStickerEngine.PACK_PUBLISHER_BRAND,
+            category = "Emoji Packs",
+            description = "Every emoji emotion for WhatsApp: Laughing, Crying, Love, Heart Eyes, Sad, Angry, Shocked, Cool, Thinking, Good, OK, Fire, Party & more!",
+            isAnimated = false,
+            isVoiced = false,
+            isTrending = true,
+            trendSource = "All Emojis",
+            trendHeatScore = 99,
+            isDownloadedOffline = true,
+            coverDrawableName = "",
+            createdAt = now + 2400
+        )
+        val emojiSpecs = listOf(
+            StickerSpec("LAUGHING", "ROFL HAHA", "😂,🤣", "#FFB300", StickerAnimationStyle.BOUNCE, MemeSoundEffect.COMEDY_DRUM),
+            StickerSpec("CRYING", "SO SAD", "😭,💧", "#00B4D8", StickerAnimationStyle.WOBBLE, MemeSoundEffect.SAD_VIOLIN_MOYE),
+            StickerSpec("I LOVE U", "PURE LOVE", "❤️,💖", "#FF3B8D", StickerAnimationStyle.PULSE, MemeSoundEffect.CHAI_CHIME),
+            StickerSpec("HEART EYES", "SO AMAZING", "😍,✨", "#F43F5E", StickerAnimationStyle.PULSE, MemeSoundEffect.CHAI_CHIME),
+            StickerSpec("SO CUTE", "LOVELY VIBES", "🥰,🌸", "#EC4899", StickerAnimationStyle.BOUNCE, MemeSoundEffect.CHAI_CHIME),
+            StickerSpec("SAD MOOD", "MISS YOU", "😢,🌧️", "#3B82F6", StickerAnimationStyle.WOBBLE, MemeSoundEffect.SAD_VIOLIN_MOYE),
+            StickerSpec("ANGRY", "SO MAD!", "😡,🔥", "#EF4444", StickerAnimationStyle.GLITCH_SHAKE, MemeSoundEffect.VINE_BOOM),
+            StickerSpec("SHOCKED", "NO WAY!", "😱,⚡", "#8B5CF6", StickerAnimationStyle.GLITCH_SHAKE, MemeSoundEffect.VINE_BOOM),
+            StickerSpec("COOL BOSS", "FULL SWAG", "😎,👑", "#25D366", StickerAnimationStyle.NEON_GLOW, MemeSoundEffect.SIGMA_PHONK),
+            StickerSpec("THINKING", "HMM WAIT...", "🤔,💭", "#F59E0B", StickerAnimationStyle.WOBBLE, MemeSoundEffect.BRUH_DROP),
+            StickerSpec("GOOD JOB", "WELL DONE", "👍,⭐", "#25D366", StickerAnimationStyle.BOUNCE, MemeSoundEffect.CRICKET_ROAR),
+            StickerSpec("OK BRO", "ALL GOOD", "👌,✅", "#10B981", StickerAnimationStyle.SPIN_POP, MemeSoundEffect.CHAI_CHIME),
+            StickerSpec("ON FIRE", "TOO LIT!", "🔥,💥", "#FF6B00", StickerAnimationStyle.PULSE, MemeSoundEffect.AIRHORN_HYPE),
+            StickerSpec("CLAPPING", "BRAVO!", "👏,🎉", "#00E5FF", StickerAnimationStyle.BOUNCE, MemeSoundEffect.CRICKET_ROAR),
+            StickerSpec("MIND BLOWN", "UNBELIEVABLE", "🤯,💥", "#A855F7", StickerAnimationStyle.GLITCH_SHAKE, MemeSoundEffect.VINE_BOOM),
+            StickerSpec("PARTY TIME", "CELEBRATE!", "🥳,🎊", "#FF3B8D", StickerAnimationStyle.SPIN_POP, MemeSoundEffect.AIRHORN_HYPE)
+        )
+        val emojiStickers = emojiSpecs.mapIndexed { idx, spec ->
+            StickerEntity(
+                id = "${emojiPackId}_${idx + 1}",
+                packId = emojiPackId,
+                fileName = "emoji_${idx + 1}.webp",
+                captionTop = spec.top,
+                captionBottom = spec.bottom,
+                voiceText = spec.top,
+                soundEffectKey = spec.sfx.key,
+                emojis = spec.emojis,
+                animationStyle = spec.anim.name,
+                accentColorHex = spec.accent,
+                bgDrawableName = "",
+                orderIndex = idx
+            )
+        }
+
+        // 3. True Animated WebP Emojis & Greetings Pack (8 genuine multi-frame Animated WebP stickers!)
+        val animPackId = "pack_animated_emojis_greetings"
+        val animPack = StickerPackEntity(
+            id = animPackId,
+            name = "Animated Emojis & Greetings",
+            publisher = AvatarStickerEngine.PACK_PUBLISHER_BRAND,
+            category = "Animated",
+            description = "True moving Animated WebP WhatsApp stickers: Assalamualaikum, Walaikum Assalam, I Love U, Hy, Laughing, Crying, OK & Good!",
+            isAnimated = true,
+            isVoiced = false,
+            isTrending = true,
+            trendSource = "Animated Emojis",
+            trendHeatScore = 100,
+            isDownloadedOffline = true,
+            coverDrawableName = "",
+            createdAt = now + 2800
+        )
+        val animSpecs = listOf(
+            StickerSpec("ASSALAMUALAIKUM", "PEACE BE UPON YOU", "🤲,✨", "#25D366", StickerAnimationStyle.PULSE, MemeSoundEffect.CHAI_CHIME),
+            StickerSpec("WALAIKUM ASSALAM", "BLESSINGS ALWAYS", "✨,💚", "#10B981", StickerAnimationStyle.BOUNCE, MemeSoundEffect.CHAI_CHIME),
+            StickerSpec("I LOVE YOU", "FOREVER ❤️", "❤️,💖", "#FF3B8D", StickerAnimationStyle.PULSE, MemeSoundEffect.CHAI_CHIME),
+            StickerSpec("HY!", "HELLO FRIEND", "👋,😊", "#00E5FF", StickerAnimationStyle.WOBBLE, MemeSoundEffect.AIRHORN_HYPE),
+            StickerSpec("LAUGHING", "HAHAHA ROFL", "😂,🤣", "#FFB300", StickerAnimationStyle.BOUNCE, MemeSoundEffect.COMEDY_DRUM),
+            StickerSpec("CRYING", "SO EMOTIONAL", "😭,💧", "#3B82F6", StickerAnimationStyle.GLITCH_SHAKE, MemeSoundEffect.SAD_VIOLIN_MOYE),
+            StickerSpec("OK", "ALL SET!", "👌,✅", "#FFB300", StickerAnimationStyle.SPIN_POP, MemeSoundEffect.VINE_BOOM),
+            StickerSpec("GOOD", "SUPERB!", "👍,🔥", "#25D366", StickerAnimationStyle.BOUNCE, MemeSoundEffect.CRICKET_ROAR)
+        )
+        val animStickers = animSpecs.mapIndexed { idx, spec ->
+            StickerEntity(
+                id = "${animPackId}_${idx + 1}",
+                packId = animPackId,
+                fileName = "anim_emoji_${idx + 1}.webp",
+                captionTop = spec.top,
+                captionBottom = spec.bottom,
+                voiceText = spec.top,
+                soundEffectKey = spec.sfx.key,
+                emojis = spec.emojis,
+                animationStyle = spec.anim.name,
+                accentColorHex = spec.accent,
+                bgDrawableName = "",
+                orderIndex = idx
+            )
+        }
+
+        return listOf(
+            animPack to animStickers,
+            greetPack to greetStickers,
+            emojiPack to emojiStickers
         )
     }
 }

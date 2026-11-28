@@ -14,6 +14,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
+import com.example.audio.MemeSoundEffect
+import java.security.MessageDigest
+import java.security.SecureRandom
+
+data class LocalEmailUserRecord(
+    val email: String,
+    val username: String,
+    val createdAtMillis: Long,
+    val lastLoginAtMillis: Long,
+    val hasActiveResetToken: Boolean = false
+)
 
 private val Context.sigmaDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "sigmaog_settings"
@@ -52,7 +63,9 @@ data class AppSettings(
     val localStickerFolders: List<StickerPackFolder> = emptyList(),
     val lastDailyAutoDropDate: String = "",
     val watermarkVersionApplied: Int = 0,
-    val lastSeenChangelogVersionCode: Int = 0
+    val lastSeenChangelogVersionCode: Int = 0,
+    val rememberMeEnabled: Boolean = true,
+    val rememberedLoginEmail: String = ""
 ) {
     val isCustomAdminPinSet: Boolean
         get() = adminPasscodeSalt.isNotBlank() && adminPasscodeHash.isNotBlank()
@@ -93,6 +106,12 @@ class PreferencesManager(private val context: Context) {
         val LAST_DAILY_AUTO_DROP_DATE = stringPreferencesKey("last_daily_auto_drop_date")
         val WATERMARK_VERSION_APPLIED = intPreferencesKey("watermark_version_applied")
         val LAST_SEEN_CHANGELOG_VERSION = intPreferencesKey("last_seen_changelog_version_code")
+        val LIVE_PACK_VOL_COUNTER = intPreferencesKey("live_pack_vol_counter")
+        val ARCHIVED_LIVE_URLS_JSON = stringPreferencesKey("archived_live_urls_json")
+        val LAST_LIVE_TOP_URLS_JSON = stringPreferencesKey("last_live_top_urls_json")
+        val LAST_LIVE_TOP_MEMES_JSON = stringPreferencesKey("last_live_top_memes_json")
+        val REMEMBER_ME_ENABLED = booleanPreferencesKey("remember_me_enabled")
+        val REMEMBERED_LOGIN_EMAIL = stringPreferencesKey("remembered_login_email")
     }
 
     val settingsFlow: Flow<AppSettings> = context.sigmaDataStore.data.map { prefs ->
@@ -145,8 +164,17 @@ class PreferencesManager(private val context: Context) {
             localStickerFolders = localFolders,
             lastDailyAutoDropDate = prefs[Keys.LAST_DAILY_AUTO_DROP_DATE] ?: "",
             watermarkVersionApplied = prefs[Keys.WATERMARK_VERSION_APPLIED] ?: 0,
-            lastSeenChangelogVersionCode = prefs[Keys.LAST_SEEN_CHANGELOG_VERSION] ?: 0
+            lastSeenChangelogVersionCode = prefs[Keys.LAST_SEEN_CHANGELOG_VERSION] ?: 0,
+            rememberMeEnabled = prefs[Keys.REMEMBER_ME_ENABLED] ?: true,
+            rememberedLoginEmail = prefs[Keys.REMEMBERED_LOGIN_EMAIL] ?: ""
         )
+    }
+
+    suspend fun saveRememberMePreference(enabled: Boolean, email: String) {
+        context.sigmaDataStore.edit { prefs ->
+            prefs[Keys.REMEMBER_ME_ENABLED] = enabled
+            prefs[Keys.REMEMBERED_LOGIN_EMAIL] = if (enabled) email.trim().lowercase() else ""
+        }
     }
 
     suspend fun setAutoTrendSync(enabled: Boolean) {
@@ -183,6 +211,123 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun markChangelogSeen(versionCode: Int) {
         context.sigmaDataStore.edit { it[Keys.LAST_SEEN_CHANGELOG_VERSION] = versionCode }
+    }
+
+    suspend fun getNextLivePackVolumeNumber(): Int {
+        var nextVol = 1
+        context.sigmaDataStore.edit { prefs ->
+            nextVol = (prefs[Keys.LIVE_PACK_VOL_COUNTER] ?: 0) + 1
+            prefs[Keys.LIVE_PACK_VOL_COUNTER] = nextVol
+        }
+        return nextVol
+    }
+
+    suspend fun getLivePackVolumeCount(): Int {
+        return context.sigmaDataStore.data.first()[Keys.LIVE_PACK_VOL_COUNTER] ?: 0
+    }
+
+    suspend fun getArchivedLiveUrls(): Set<String> {
+        val raw = context.sigmaDataStore.data.first()[Keys.ARCHIVED_LIVE_URLS_JSON].orEmpty()
+        if (raw.isBlank()) return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val out = LinkedHashSet<String>(arr.length())
+            for (i in 0 until arr.length()) {
+                val url = arr.optString(i, "").trim()
+                if (url.isNotBlank()) out.add(url)
+            }
+            out
+        }.getOrDefault(emptySet())
+    }
+
+    suspend fun addArchivedLiveUrls(urls: Collection<String>) {
+        if (urls.isEmpty()) return
+        context.sigmaDataStore.edit { prefs ->
+            val current = runCatching {
+                val raw = prefs[Keys.ARCHIVED_LIVE_URLS_JSON].orEmpty()
+                if (raw.isBlank()) mutableListOf()
+                else {
+                    val arr = JSONArray(raw)
+                    MutableList(arr.length()) { idx -> arr.optString(idx, "") }.filter { it.isNotBlank() }.toMutableList()
+                }
+            }.getOrDefault(mutableListOf())
+            for (u in urls) {
+                val clean = u.trim()
+                if (clean.isNotBlank() && clean !in current) {
+                    current.add(clean)
+                }
+            }
+            val capped = if (current.size > 900) current.takeLast(900) else current
+            prefs[Keys.ARCHIVED_LIVE_URLS_JSON] = JSONArray(capped).toString()
+        }
+    }
+
+    suspend fun getLastLiveTopUrls(): List<String> {
+        val raw = context.sigmaDataStore.data.first()[Keys.LAST_LIVE_TOP_URLS_JSON].orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            List(arr.length()) { idx -> arr.optString(idx, "").trim() }.filter { it.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun setLastLiveTopUrls(urls: List<String>) {
+        val capped = urls.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(24)
+        context.sigmaDataStore.edit { prefs ->
+            prefs[Keys.LAST_LIVE_TOP_URLS_JSON] = JSONArray(capped).toString()
+        }
+    }
+
+    suspend fun getLastLiveTopMemes(): List<RealInternetMeme> {
+        val raw = context.sigmaDataStore.data.first()[Keys.LAST_LIVE_TOP_MEMES_JSON].orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val list = ArrayList<RealInternetMeme>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val url = obj.optString("imageUrl", "").trim()
+                if (!url.startsWith("https://")) continue
+                list.add(
+                    RealInternetMeme(
+                        id = obj.optString("id", "live_${url.hashCode()}"),
+                        title = obj.optString("title", "Viral Meme"),
+                        imageUrl = url,
+                        source = obj.optString("source", "Live Internet"),
+                        isAnimatedFormat = obj.optBoolean("isAnimated", false),
+                        suggestedSfx = MemeSoundEffect.fromKey(obj.optString("sfxKey", MemeSoundEffect.VINE_BOOM.key)),
+                        suggestedVinglish = obj.optString("vinglish", "VIRAL MEME"),
+                        heatScore = obj.optInt("heatScore", 94),
+                        category = obj.optString("category", "Viral Memes")
+                    )
+                )
+            }
+            list
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun setLastLiveTopMemes(memes: List<RealInternetMeme>) {
+        val capped = memes.distinctBy { it.imageUrl }.take(24)
+        val arr = JSONArray()
+        capped.forEach { m ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", m.id)
+                    put("title", m.title.take(60))
+                    put("imageUrl", m.imageUrl)
+                    put("source", m.source.take(30))
+                    put("isAnimated", m.isAnimatedFormat)
+                    put("sfxKey", m.suggestedSfx.key)
+                    put("vinglish", m.suggestedVinglish.take(40))
+                    put("heatScore", m.heatScore)
+                    put("category", m.category.take(30))
+                }
+            )
+        }
+        context.sigmaDataStore.edit { prefs ->
+            prefs[Keys.LAST_LIVE_TOP_MEMES_JSON] = arr.toString()
+            prefs[Keys.LAST_LIVE_TOP_URLS_JSON] = JSONArray(capped.map { it.imageUrl }).toString()
+        }
     }
 
     suspend fun incrementWhatsAppExports() {
@@ -412,17 +557,29 @@ class PreferencesManager(private val context: Context) {
         }.getOrNull()
     }
 
-    suspend fun registerLocalEmailAccount(email: String, salt: String, hash: String) {
+    suspend fun registerLocalEmailAccount(
+        email: String,
+        salt: String,
+        hash: String,
+        username: String = ""
+    ) {
         val normalized = email.trim().lowercase()
+        val now = System.currentTimeMillis()
+        val resolvedName = username.trim().ifBlank {
+            normalized.substringBefore("@").replaceFirstChar { it.uppercase() }.ifBlank { "SigmaOG User" }
+        }.take(60)
         context.sigmaDataStore.edit { prefs ->
             val raw = prefs[Keys.LOCAL_AUTH_ACCOUNTS].orEmpty()
             val root = runCatching {
                 if (raw.isBlank()) JSONObject() else JSONObject(raw)
             }.getOrDefault(JSONObject())
+            val existing = root.optJSONObject(normalized)
             val entry = JSONObject().apply {
                 put("salt", salt)
                 put("hash", hash)
-                put("createdAt", System.currentTimeMillis())
+                put("username", resolvedName)
+                put("createdAt", existing?.optLong("createdAt", now) ?: now)
+                put("lastLoginAt", now)
             }
             root.put(normalized, entry)
             prefs[Keys.LOCAL_AUTH_ACCOUNTS] = root.toString()
@@ -432,9 +589,150 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun setActiveLocalUserEmail(email: String) {
         val normalized = email.trim().lowercase()
+        val now = System.currentTimeMillis()
         context.sigmaDataStore.edit { prefs ->
             prefs[Keys.ACTIVE_LOCAL_EMAIL] = normalized
+            val raw = prefs[Keys.LOCAL_AUTH_ACCOUNTS].orEmpty()
+            if (raw.isNotBlank()) {
+                val root = runCatching { JSONObject(raw) }.getOrNull()
+                val existing = root?.optJSONObject(normalized)
+                if (existing != null) {
+                    existing.put("lastLoginAt", now)
+                    root.put(normalized, existing)
+                    prefs[Keys.LOCAL_AUTH_ACCOUNTS] = root.toString()
+                }
+            }
         }
+    }
+
+    suspend fun getLocalUserDisplayName(email: String): String {
+        val normalized = email.trim().lowercase()
+        if (normalized.isBlank()) return ""
+        val raw = context.sigmaDataStore.data.first()[Keys.LOCAL_AUTH_ACCOUNTS].orEmpty()
+        if (raw.isBlank()) return normalized.substringBefore("@")
+        return runCatching {
+            val obj = JSONObject(raw).optJSONObject(normalized)
+            obj?.optString("username", "")?.takeIf { it.isNotBlank() }
+                ?: normalized.substringBefore("@")
+        }.getOrDefault(normalized.substringBefore("@"))
+    }
+
+    fun observeLocalEmailAccounts(): Flow<List<LocalEmailUserRecord>> =
+        context.sigmaDataStore.data.map { prefs ->
+            parseLocalEmailAccounts(prefs[Keys.LOCAL_AUTH_ACCOUNTS].orEmpty())
+        }
+
+    suspend fun getAllLocalEmailAccounts(): List<LocalEmailUserRecord> {
+        val raw = context.sigmaDataStore.data.first()[Keys.LOCAL_AUTH_ACCOUNTS].orEmpty()
+        return parseLocalEmailAccounts(raw)
+    }
+
+    /**
+     * Generates a cryptographically random 1-time reset code (valid for 24h) for an email user.
+     * Stores ONLY the SHA-256 hash of the token (never plaintext passwords or raw tokens).
+     */
+    suspend fun issueLocalPasswordResetToken(email: String): String {
+        val normalized = email.trim().lowercase()
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val rng = SecureRandom()
+        val rawCode = buildString(8) {
+            repeat(8) { append(alphabet[rng.nextInt(alphabet.length)]) }
+        }
+        val tokenHash = sha256Hex("$normalized:$rawCode")
+        val expiresAt = System.currentTimeMillis() + 24L * 60L * 60L * 1000L
+
+        context.sigmaDataStore.edit { prefs ->
+            val raw = prefs[Keys.LOCAL_AUTH_ACCOUNTS].orEmpty()
+            val root = runCatching {
+                if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            }.getOrDefault(JSONObject())
+            val entry = root.optJSONObject(normalized) ?: JSONObject().apply {
+                put("username", normalized.substringBefore("@").ifBlank { "SigmaOG User" })
+                put("createdAt", System.currentTimeMillis())
+                put("lastLoginAt", System.currentTimeMillis())
+            }
+            entry.put("resetTokenHash", tokenHash)
+            entry.put("resetTokenExpiresAt", expiresAt)
+            root.put(normalized, entry)
+            prefs[Keys.LOCAL_AUTH_ACCOUNTS] = root.toString()
+        }
+        return rawCode
+    }
+
+    /**
+     * Verifies a one-time Admin-issued password reset code (comparing SHA-256 hashes),
+     * replaces the user's password with a fresh salted PBKDF2-HMAC-SHA256 hash, and invalidates the token.
+     */
+    suspend fun verifyAndResetLocalPassword(
+        email: String,
+        resetCode: String,
+        newSalt: String,
+        newHash: String
+    ): Boolean {
+        val normalized = email.trim().lowercase()
+        val cleanCode = resetCode.trim().uppercase()
+        if (normalized.isBlank() || cleanCode.length < 6) return false
+        val expectedHash = sha256Hex("$normalized:$cleanCode")
+        var succeeded = false
+
+        context.sigmaDataStore.edit { prefs ->
+            val raw = prefs[Keys.LOCAL_AUTH_ACCOUNTS].orEmpty()
+            if (raw.isBlank()) return@edit
+            val root = runCatching { JSONObject(raw) }.getOrNull() ?: return@edit
+            val entry = root.optJSONObject(normalized) ?: return@edit
+            val storedHash = entry.optString("resetTokenHash", "")
+            val expiresAt = entry.optLong("resetTokenExpiresAt", 0L)
+            if (storedHash.isNotBlank() &&
+                expiresAt >= System.currentTimeMillis() &&
+                MessageDigest.isEqual(storedHash.toByteArray(Charsets.UTF_8), expectedHash.toByteArray(Charsets.UTF_8))
+            ) {
+                entry.put("salt", newSalt)
+                entry.put("hash", newHash)
+                entry.remove("resetTokenHash")
+                entry.remove("resetTokenExpiresAt")
+                entry.put("lastLoginAt", System.currentTimeMillis())
+                root.put(normalized, entry)
+                prefs[Keys.LOCAL_AUTH_ACCOUNTS] = root.toString()
+                succeeded = true
+            }
+        }
+        return succeeded
+    }
+
+    private fun parseLocalEmailAccounts(raw: String): List<LocalEmailUserRecord> {
+        if (raw.isBlank()) return emptyList()
+        val now = System.currentTimeMillis()
+        return runCatching {
+            val root = JSONObject(raw)
+            val out = mutableListOf<LocalEmailUserRecord>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val email = keys.next().trim().lowercase()
+                if (email.isBlank()) continue
+                val obj = root.optJSONObject(email) ?: continue
+                val username = obj.optString("username", "")
+                    .ifBlank { email.substringBefore("@").replaceFirstChar { it.uppercase() } }
+                val createdAt = obj.optLong("createdAt", 0L)
+                val lastLoginAt = obj.optLong("lastLoginAt", createdAt)
+                val tokenHash = obj.optString("resetTokenHash", "")
+                val tokenExp = obj.optLong("resetTokenExpiresAt", 0L)
+                out.add(
+                    LocalEmailUserRecord(
+                        email = email,
+                        username = username,
+                        createdAtMillis = createdAt,
+                        lastLoginAtMillis = lastLoginAt,
+                        hasActiveResetToken = tokenHash.isNotBlank() && tokenExp > now
+                    )
+                )
+            }
+            out.sortedByDescending { it.lastLoginAtMillis }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun sha256Hex(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
     }
 
     suspend fun clearActiveLocalUserSession() {

@@ -374,28 +374,28 @@ fun WhatsNewAfterUpdateDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 WhatsNewFeatureRow(
-                    icon = Icons.Default.Face,
+                    icon = Icons.Default.Public,
                     tint = WhatsAppEmerald,
-                    title = "SIGMA OG 1 Emotions & Actions Avatars",
-                    detail = "Funny, sad, hyped & animated avatar packs that also auto-react when breaking memes launch online."
+                    title = "Live Internet 12-Sticker Auto Packs",
+                    detail = "Fresh live internet stickers stay on top while older ones automatically roll into permanent 12-sticker WhatsApp packs below — zero app updates needed."
+                )
+                WhatsNewFeatureRow(
+                    icon = Icons.Default.Face,
+                    tint = ElectricCyan,
+                    title = "Daily Greetings, Emotions & Animated Emojis",
+                    detail = "Assalamualaikum, Walaikum Assalam, I Love U, Hy, Good, OK, Sad, Crying, Laughing & animated emoji packs with zero-overlap captions."
+                )
+                WhatsNewFeatureRow(
+                    icon = Icons.Default.CloudSync,
+                    tint = CyberGold,
+                    title = "True 1-Click Add to WhatsApp & Stay Signed In",
+                    detail = "Direct WhatsApp sticker pack import (no photo-sharing) and seamless stay-signed-in sessions across restarts."
                 )
                 WhatsNewFeatureRow(
                     icon = Icons.Default.AddPhotoAlternate,
-                    tint = ElectricCyan,
-                    title = "Custom Face-to-Avatar Pack Maker",
-                    detail = "Upload your photo, confirm your clean cartoon avatar, pick emotion templates & add to WhatsApp in 1 click."
-                )
-                WhatsNewFeatureRow(
-                    icon = Icons.Default.Public,
-                    tint = CyberGold,
-                    title = "Daily Animated Internet Store Stickers",
-                    detail = "True animated WhatsApp reaction packs pulled automatically every day from top online stores."
-                )
-                WhatsNewFeatureRow(
-                    icon = Icons.Default.MusicNote,
                     tint = HyperMagenta,
-                    title = "Original Real Meme Audios",
-                    detail = "Play authentic meme sounds with zero robotic AI voice and share audio stickers straight to WhatsApp."
+                    title = "Support Tickets with Screenshots & Live Status",
+                    detail = "Attach an issue screenshot, track progress from Open to In Progress, Replied & Confirmed, and reset passwords cleanly via link."
                 )
             }
         },

@@ -382,20 +382,27 @@ class FirestoreAdminRepository(context: Context) {
     // --- Support Tickets ---
 
     suspend fun submitSupportTicket(
+        ticketId: String = "tkt_${UUID.randomUUID().toString().take(8)}",
         userName: String,
+        userEmail: String = "",
         category: String,
         subject: String,
-        message: String
-    ): Result<Unit> = runCatching {
+        message: String,
+        attachmentBase64: String = ""
+    ): Result<String> = runCatching {
         val uid = requireUserId()
-        val id = "tkt_${UUID.randomUUID().toString().take(8)}"
+        val id = sanitizeDocId(ticketId)
         val path = "$COL_TICKETS/$id"
+        val resolvedEmail = userEmail.trim().ifBlank { auth.currentUser?.email.orEmpty().trim() }.take(120)
+        val safeAttachment = attachmentBase64.trim().take(78_000)
         val payload = mapOf(
             "userId" to uid,
             "userName" to userName.trim().ifBlank { "SigmaOG User" }.take(60),
+            "userEmail" to resolvedEmail,
             "category" to category.trim().ifBlank { "General" }.take(40),
             "subject" to subject.trim().take(120),
             "message" to message.trim().take(1000),
+            "attachmentBase64" to safeAttachment,
             "adminReply" to "",
             "status" to "OPEN",
             "createdAt" to FieldValue.serverTimestamp(),
@@ -403,6 +410,7 @@ class FirestoreAdminRepository(context: Context) {
         )
         try {
             db.collection(COL_TICKETS).document(id).set(payload).await()
+            id
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -413,7 +421,8 @@ class FirestoreAdminRepository(context: Context) {
     suspend fun replyToTicket(ticketId: String, reply: String, status: String): Result<Unit> = runCatching {
         val safeId = sanitizeDocId(ticketId)
         val path = "$COL_TICKETS/$safeId"
-        val safeStatus = if (status in listOf("OPEN", "REPLIED", "RESOLVED")) status else "REPLIED"
+        val allowedStatuses = listOf("OPEN", "IN_PROGRESS", "REPLIED", "CONFIRMED", "STOPPED", "CANCELLED", "RESOLVED")
+        val safeStatus = if (status in allowedStatuses) status else "REPLIED"
         try {
             db.collection(COL_TICKETS).document(safeId).update(
                 mapOf(

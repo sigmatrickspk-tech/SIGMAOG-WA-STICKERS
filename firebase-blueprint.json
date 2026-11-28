@@ -160,7 +160,7 @@
     },
     "CloudSupportTicket": {
       "title": "CloudSupportTicket",
-      "description": "User support ticket submitted from FAQ & Support and answered from the Admin Panel.",
+      "description": "User support ticket submitted from FAQ & Support (with optional screenshot) and managed from the Admin Panel.",
       "type": "object",
       "properties": {
         "userId": {
@@ -170,6 +170,10 @@
         "userName": {
           "type": "string",
           "description": "Display name of the submitting user."
+        },
+        "userEmail": {
+          "type": "string",
+          "description": "Email address of the submitting user for admin review."
         },
         "category": {
           "type": "string",
@@ -181,7 +185,11 @@
         },
         "message": {
           "type": "string",
-          "description": "Detailed user question or sticker request."
+          "description": "Detailed user issue description or sticker request."
+        },
+        "attachmentBase64": {
+          "type": "string",
+          "description": "Optional compressed JPEG screenshot encoded as base64 (<= 80,000 chars)."
         },
         "adminReply": {
           "type": "string",
@@ -189,7 +197,7 @@
         },
         "status": {
           "type": "string",
-          "description": "One of OPEN, REPLIED, RESOLVED."
+          "description": "One of OPEN, IN_PROGRESS, REPLIED, CONFIRMED, STOPPED, CANCELLED, RESOLVED."
         },
         "createdAt": {
           "type": "string",

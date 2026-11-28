@@ -3,6 +3,7 @@ package com.example.ui
 import android.content.ActivityNotFoundException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.ui.Alignment
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AdminPanelSettings
@@ -56,6 +58,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.AppSettings
@@ -109,13 +114,18 @@ enum class AppDestination(
 @Composable
 fun SigmaOGApp(
     deepLinkPackId: String? = null,
-    onDeepLinkConsumed: () -> Unit = {}
+    deepLinkAutoAdd: Boolean = false,
+    deepLinkResetEmail: String? = null,
+    deepLinkResetCode: String? = null,
+    onDeepLinkConsumed: () -> Unit = {},
+    onResetLinkConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val auth = remember { FirebaseAuth.getInstance() }
     val preferences = remember(context) { PreferencesManager(context.applicationContext) }
     var firebaseUid by remember { mutableStateOf(auth.currentUser?.uid) }
-    val appSettings by preferences.settingsFlow.collectAsStateWithLifecycle(initialValue = AppSettings())
+    // Null while DataStore loads (~15ms) so signed-in Email users NEVER flash AuthScreen or lose session on restart
+    val appSettingsNullable by preferences.settingsFlow.collectAsStateWithLifecycle(initialValue = null)
 
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -125,23 +135,42 @@ fun SigmaOGApp(
         onDispose { auth.removeAuthStateListener(listener) }
     }
 
-    val activeUid = remember(firebaseUid, appSettings.activeLocalUserEmail) {
+    // Wait briefly until persisted local session finishes loading if Firebase user is null
+    if (firebaseUid.isNullOrBlank() && appSettingsNullable == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ObsidianBg),
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.material3.CircularProgressIndicator(color = WhatsAppEmerald)
+        }
+        return
+    }
+
+    val activeLocalEmail = appSettingsNullable?.activeLocalUserEmail.orEmpty()
+    val activeUid = remember(firebaseUid, activeLocalEmail) {
         when {
             !firebaseUid.isNullOrBlank() -> firebaseUid
-            appSettings.activeLocalUserEmail.isNotBlank() ->
-                "local_${SecurityUtils.sha256ShortId(appSettings.activeLocalUserEmail)}"
+            activeLocalEmail.isNotBlank() ->
+                "local_${SecurityUtils.sha256ShortId(activeLocalEmail)}"
             else -> null
         }
     }
 
-    if (activeUid == null) {
-        AuthScreen()
+    if (activeUid == null || !deepLinkResetCode.isNullOrBlank()) {
+        AuthScreen(
+            initialResetEmail = deepLinkResetEmail,
+            initialResetCode = deepLinkResetCode,
+            onResetLinkConsumed = onResetLinkConsumed
+        )
     } else {
         key(activeUid) {
             AuthenticatedSigmaOGApp(
                 uid = activeUid,
                 viewModel = viewModel(key = "main_$activeUid"),
                 deepLinkPackId = deepLinkPackId,
+                deepLinkAutoAdd = deepLinkAutoAdd,
                 onDeepLinkConsumed = onDeepLinkConsumed
             )
         }
@@ -154,10 +183,23 @@ private fun AuthenticatedSigmaOGApp(
     uid: String,
     viewModel: MainViewModel,
     deepLinkPackId: String? = null,
+    deepLinkAutoAdd: Boolean = false,
     onDeepLinkConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+
+    // Automatically refresh live real internet memes & stickers every time the app opens/resumes on mobile
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) {
+                viewModel.onAppForegrounded()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val publishedPacks by viewModel.publishedPacks.collectAsStateWithLifecycle()
     val filteredPacks by viewModel.filteredPacks.collectAsStateWithLifecycle()
@@ -169,6 +211,7 @@ private fun AuthenticatedSigmaOGApp(
     val activeBanners by viewModel.activeBanners.collectAsStateWithLifecycle()
     val realInternetMemes by viewModel.realInternetMemes.collectAsStateWithLifecycle()
     val isLoadingRealMemes by viewModel.isLoadingRealMemes.collectAsStateWithLifecycle()
+    val liveAutoPackStatus by viewModel.liveAutoPackStatus.collectAsStateWithLifecycle()
     val savingMemeId by viewModel.savingMemeId.collectAsStateWithLifecycle()
     val isExportingLivePack by viewModel.isExportingLivePack.collectAsStateWithLifecycle()
     val supportTickets by viewModel.supportTickets.collectAsStateWithLifecycle()
@@ -244,17 +287,23 @@ private fun AuthenticatedSigmaOGApp(
         }
     }
 
-    LaunchedEffect(deepLinkPackId, publishedPacks) {
+    LaunchedEffect(deepLinkPackId, deepLinkAutoAdd, publishedPacks) {
         val requestedId = deepLinkPackId?.trim().takeIf { !it.isNullOrBlank() } ?: return@LaunchedEffect
         if (publishedPacks.isEmpty()) return@LaunchedEffect
         val matched = publishedPacks.firstOrNull { it.pack.id.equals(requestedId, ignoreCase = true) }
+            ?: publishedPacks.firstOrNull { it.pack.id == "pack_daily_greetings_chat" }
             ?: publishedPacks.firstOrNull { it.pack.id == "pack_real_desi_memes" }
             ?: publishedPacks.firstOrNull()
         if (matched != null) {
             showHelpSupport = false
             showAdminPanel = false
             openPackId = matched.pack.id
-            viewModel.showMessage("Opened '${matched.pack.name}' — tap Add to WhatsApp!")
+            if (deepLinkAutoAdd) {
+                viewModel.showMessage("Adding '${matched.pack.name}' directly to WhatsApp...")
+                viewModel.addPackToWhatsApp(matched)
+            } else {
+                viewModel.showMessage("Opened '${matched.pack.name}' — tap Add to WhatsApp!")
+            }
         }
         onDeepLinkConsumed()
     }
@@ -268,7 +317,10 @@ private fun AuthenticatedSigmaOGApp(
     }
 
     val openTicketsCount = remember(supportTickets) {
-        supportTickets.count { it.status == TicketStatus.OPEN.name }
+        supportTickets.count {
+            val st = TicketStatus.fromString(it.status)
+            st == TicketStatus.OPEN || st == TicketStatus.IN_PROGRESS
+        }
     }
 
     val openPack = remember(openPackId, publishedPacks) {
@@ -615,6 +667,7 @@ private fun AuthenticatedSigmaOGApp(
                             activeBanners = activeBanners,
                             realInternetMemes = realInternetMemes,
                             isLoadingRealMemes = isLoadingRealMemes,
+                            liveAutoPackStatus = liveAutoPackStatus,
                             savingMemeId = savingMemeId,
                             searchQuery = searchQuery,
                             selectedFilter = selectedFilter,
@@ -623,7 +676,7 @@ private fun AuthenticatedSigmaOGApp(
                             downloadProgressMap = downloadProgressMap,
                             playingStickerId = playingStickerId,
                             onBannerClick = { url -> viewModel.openBannerUrl(url) },
-                            onRefreshRealMemes = viewModel::refreshRealInternetMemes,
+                            onRefreshRealMemes = { viewModel.refreshRealInternetMemes(forceFresh = true) },
                             onPreviewRealMeme = { meme -> previewRealMeme = meme },
                             onPreviewRealMemeAudio = viewModel::previewRealMemeAudio,
                             onSaveRealMemeAsSticker = { meme ->

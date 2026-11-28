@@ -15,7 +15,7 @@
     </queries>
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:hardwareAccelerated="true"
@@ -50,6 +50,9 @@
                 <data
                     android:scheme="sigmaog"
                     android:host="pack" />
+                <data
+                    android:scheme="sigmaog"
+                    android:host="reset-password" />
             </intent-filter>
         </activity>
 

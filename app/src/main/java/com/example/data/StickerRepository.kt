@@ -2,17 +2,24 @@ package com.example.data
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
 import com.example.ai.DiscoveredTrendPack
 import com.example.audio.MemeSoundEffect
 import com.example.audio.MemeSoundboardEngine
+import com.example.firebase.CloudSupportTicket
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 
 class StickerRepository(private val context: Context) {
 
+    private val appContext = context.applicationContext
     private val database = AppDatabase.getInstance(context)
     private val dao = database.stickerDao()
     private val bannerDao = database.adBannerDao()
@@ -73,7 +80,14 @@ class StickerRepository(private val context: Context) {
                         if (firstValidFile == null) firstValidFile = repaired
                         packUpdated = true
                     } else if (forceWatermarkRefresh) {
-                        if (sticker.bgDrawableName.isNotBlank()) {
+                        if (pack.id == "pack_animated_emojis_greetings") {
+                            val refreshed = renderer.renderAnimatedMemeStickerToWebP(
+                                sticker = sticker,
+                                isVoiced = pack.isVoiced
+                            )
+                            dao.updateStickerImagePath(sticker.id, refreshed.absolutePath)
+                            if (firstValidFile == null) firstValidFile = refreshed
+                        } else if (sticker.bgDrawableName.isNotBlank() || pack.id.startsWith("pack_daily_") || pack.id.startsWith("pack_all_emotions_")) {
                             val refreshed = renderer.renderMemeStickerToWebP(
                                 sticker = sticker,
                                 isVoiced = pack.isVoiced,
@@ -105,6 +119,9 @@ class StickerRepository(private val context: Context) {
                 }
             }
         }
+
+        // Ensure Daily Greetings & Chat, All Emotions Emoji Pack, and True Animated Emojis & Greetings exist
+        ensureEssentialGreetingAndEmojiPacksSeeded(forceRefresh = forceWatermarkRefresh)
 
         // Ensure SIGMA OG 1 Creator Avatar Packs (Emotions & Actions + True Animated WebP Actions) exist
         ensureCreatorAvatarPacksSeeded(forceRefresh = forceWatermarkRefresh)
@@ -161,11 +178,18 @@ class StickerRepository(private val context: Context) {
         ordered.forEachIndexed { index, sticker ->
             val targetFile = renderer.getStickerFile(packId, sticker.fileName)
             if (!targetFile.exists() || targetFile.length() == 0L) {
-                renderer.renderMemeStickerToWebP(
-                    sticker = sticker,
-                    isVoiced = packWithStickers.pack.isVoiced,
-                    isAnimated = packWithStickers.pack.isAnimated
-                )
+                if (packId == "pack_animated_emojis_greetings") {
+                    renderer.renderAnimatedMemeStickerToWebP(
+                        sticker = sticker,
+                        isVoiced = packWithStickers.pack.isVoiced
+                    )
+                } else {
+                    renderer.renderMemeStickerToWebP(
+                        sticker = sticker,
+                        isVoiced = packWithStickers.pack.isVoiced,
+                        isAnimated = packWithStickers.pack.isAnimated
+                    )
+                }
             }
             if (index == 0) firstFile = targetFile
             if (sticker.imagePath != targetFile.absolutePath) {
@@ -321,6 +345,56 @@ class StickerRepository(private val context: Context) {
      * 1. "SIGMA OG 1 Avatar Emotions" (12 emotion & action stickers from the creator's avatar)
      * 2. "SIGMA OG 1 Animated Actions" (6 true Animated WebP action stickers ready for WhatsApp)
      */
+    /**
+     * Ensures Daily Greetings & Chat, All Emotions Emoji Pack, and True Animated Emojis & Greetings
+     * exist and are pre-rendered to 512x512 WebP (including genuine multi-frame Animated WebP)
+     * ready for instant 1-click Add to WhatsApp.
+     */
+    suspend fun ensureEssentialGreetingAndEmojiPacksSeeded(forceRefresh: Boolean = false): Int =
+        withContext(Dispatchers.IO) {
+            var updatedPacks = 0
+            val essentialPacks = SeedPacksCatalog.buildEssentialGreetingAndEmojiPacks()
+            for ((pack, stickers) in essentialPacks) {
+                val existing = dao.getPackByIdSync(pack.id)
+                val needsRender = existing == null || existing.stickers.size < stickers.size || forceRefresh
+                if (!needsRender) {
+                    val hasMissingFile = existing!!.orderedStickers.any {
+                        val f = it.imagePath.takeIf { p -> p.isNotBlank() }?.let(::File)
+                        f == null || !f.exists() || f.length() == 0L
+                    }
+                    if (!hasMissingFile) continue
+                }
+
+                val nextVer = ((existing?.pack?.imageDataVersion?.toIntOrNull() ?: 0) + 1).toString()
+                dao.insertPack(pack.copy(imageDataVersion = nextVer))
+
+                val rendered = stickers.map { sticker ->
+                    val file = if (pack.isAnimated) {
+                        renderer.renderAnimatedMemeStickerToWebP(
+                            sticker = sticker,
+                            isVoiced = pack.isVoiced
+                        )
+                    } else {
+                        renderer.renderMemeStickerToWebP(
+                            sticker = sticker,
+                            isVoiced = pack.isVoiced,
+                            isAnimated = false
+                        )
+                    }
+                    sticker.copy(imagePath = file.absolutePath)
+                }
+                dao.insertStickers(rendered)
+                val trayFile = renderer.generateTrayIcon(
+                    packId = pack.id,
+                    sourceFile = rendered.firstOrNull()?.imagePath?.let(::File),
+                    fallbackDrawableName = pack.coverDrawableName
+                )
+                dao.markPackDownloaded(pack.id, true, trayFile.absolutePath)
+                updatedPacks++
+            }
+            updatedPacks
+        }
+
     suspend fun ensureCreatorAvatarPacksSeeded(forceRefresh: Boolean = false): Int = withContext(Dispatchers.IO) {
         val avatarHead = avatarEngine.loadCreatorAvatarHead() ?: return@withContext 0
         var packsBuilt = 0
@@ -784,23 +858,108 @@ class StickerRepository(private val context: Context) {
         bannerDao.deleteBannerById(bannerId)
     }
 
+    suspend fun prepareTicketScreenshot(uri: Uri, ticketId: String): Pair<String, String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                appContext.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, bounds)
+                }
+                val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+                var sample = 1
+                while (maxDim / sample > 840) sample *= 2
+
+                val decoded = appContext.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply {
+                        inSampleSize = sample
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    })
+                } ?: return@runCatching "" to ""
+
+                val scale = minOf(480f / decoded.width.coerceAtLeast(1), 480f / decoded.height.coerceAtLeast(1), 1f)
+                val targetW = (decoded.width * scale).toInt().coerceAtLeast(1)
+                val targetH = (decoded.height * scale).toInt().coerceAtLeast(1)
+                val resized = if (scale < 0.99f) {
+                    Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
+                        if (it !== decoded) decoded.recycle()
+                    }
+                } else {
+                    decoded
+                }
+
+                val dir = File(appContext.filesDir, "ticket_attachments").apply { mkdirs() }
+                val outFile = File(dir, "${ticketId}.jpg")
+
+                var jpegBytes = ByteArray(0)
+                for (q in listOf(76, 62, 48, 36)) {
+                    val baos = ByteArrayOutputStream()
+                    resized.compress(Bitmap.CompressFormat.JPEG, q, baos)
+                    val candidate = baos.toByteArray()
+                    jpegBytes = candidate
+                    if (candidate.size <= 46_000) break
+                }
+                resized.recycle()
+
+                FileOutputStream(outFile).use { it.write(jpegBytes) }
+                val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+                outFile.absolutePath to b64
+            }.getOrDefault("" to "")
+        }
+
     suspend fun submitSupportTicket(
+        ticketId: String = "tkt_${UUID.randomUUID().toString().take(8)}",
         userName: String,
+        userEmail: String = "",
         category: String,
         subject: String,
-        message: String
-    ) = withContext(Dispatchers.IO) {
+        message: String,
+        attachmentPath: String = "",
+        attachmentBase64: String = ""
+    ): String = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
         supportDao.insertTicket(
             SupportTicketEntity(
-                id = "tkt_${UUID.randomUUID().toString().take(8)}",
+                id = ticketId,
                 userName = userName.trim().ifBlank { "SigmaOG User" },
+                userEmail = userEmail.trim(),
                 category = category.trim().ifBlank { "General" },
                 subject = subject.trim(),
                 message = message.trim(),
+                attachmentPath = attachmentPath,
+                attachmentBase64 = attachmentBase64,
                 status = TicketStatus.OPEN.name,
-                createdAt = System.currentTimeMillis()
+                createdAt = now,
+                updatedAt = now
             )
         )
+        ticketId
+    }
+
+    suspend fun syncCloudTicketsToLocal(cloudTickets: List<CloudSupportTicket>) = withContext(Dispatchers.IO) {
+        if (cloudTickets.isEmpty()) return@withContext
+        val merged = cloudTickets.mapNotNull { ct ->
+            if (ct.id.isBlank()) return@mapNotNull null
+            val existing = supportDao.getTicketByIdSync(ct.id)
+            val createdMs = ct.createdAt?.toDate()?.time ?: existing?.createdAt ?: System.currentTimeMillis()
+            val updatedMs = ct.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+            SupportTicketEntity(
+                id = ct.id,
+                userName = ct.userName.ifBlank { existing?.userName ?: "SigmaOG User" },
+                userEmail = ct.userEmail.ifBlank { existing?.userEmail.orEmpty() },
+                category = ct.category.ifBlank { existing?.category ?: "General" },
+                subject = ct.subject.ifBlank { existing?.subject.orEmpty() },
+                message = ct.message.ifBlank { existing?.message.orEmpty() },
+                attachmentPath = existing?.attachmentPath.orEmpty(),
+                attachmentBase64 = ct.attachmentBase64.ifBlank { existing?.attachmentBase64.orEmpty() },
+                adminReply = ct.adminReply,
+                status = TicketStatus.fromString(ct.status).name,
+                createdAt = createdMs,
+                updatedAt = updatedMs
+            )
+        }
+        if (merged.isNotEmpty()) {
+            supportDao.insertTickets(merged)
+        }
     }
 
     suspend fun replyToSupportTicket(
@@ -808,7 +967,12 @@ class StickerRepository(private val context: Context) {
         reply: String,
         status: TicketStatus
     ) = withContext(Dispatchers.IO) {
-        supportDao.replyToTicket(ticketId, reply.trim(), status.name)
+        supportDao.replyToTicket(
+            ticketId = ticketId,
+            reply = reply.trim(),
+            status = status.name,
+            updatedAt = System.currentTimeMillis()
+        )
     }
 
     suspend fun deleteSupportTicket(ticketId: String) = withContext(Dispatchers.IO) {
@@ -832,16 +996,18 @@ class StickerRepository(private val context: Context) {
         trendSource: String,
         heatScore: Int,
         items: List<AutoPackStickerItem>,
-        isAnimated: Boolean = false
+        isAnimated: Boolean = false,
+        appendToExisting: Boolean = false
     ): Int = withContext(Dispatchers.IO) {
         if (items.isEmpty()) return@withContext 0
         val existing = dao.getPackByIdSync(packId)
+        val existingCount = if (appendToExisting) existing?.stickers?.size ?: 0 else 0
         val nextVer = ((existing?.pack?.imageDataVersion?.toIntOrNull() ?: 0) + 1).toString()
 
         dao.insertPack(
             StickerPackEntity(
                 id = packId,
-                name = name.take(44),
+                name = (if (appendToExisting && existing != null) existing.pack.name else name).take(44),
                 publisher = publisher.ifBlank { AvatarStickerEngine.PACK_PUBLISHER_BRAND }.take(64),
                 category = category.take(28),
                 description = description.take(220),
@@ -901,14 +1067,15 @@ class StickerRepository(private val context: Context) {
                 animationStyle = item.animationStyle.name,
                 accentColorHex = item.accentColorHex,
                 isPublished = true,
-                orderIndex = idx
+                orderIndex = existingCount + idx
             )
         }
 
         dao.insertStickers(savedStickers)
+        val firstExistingFile = existing?.stickers?.firstOrNull()?.imagePath?.let(::File)?.takeIf { it.exists() }
         val trayFile = renderer.generateTrayIcon(
             packId = packId,
-            sourceFile = savedStickers.firstOrNull()?.imagePath?.let(::File),
+            sourceFile = firstExistingFile ?: savedStickers.firstOrNull()?.imagePath?.let(::File),
             fallbackDrawableName = ""
         )
         dao.markPackDownloaded(packId, true, trayFile.absolutePath)

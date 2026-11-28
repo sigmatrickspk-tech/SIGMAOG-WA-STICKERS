@@ -580,15 +580,17 @@ class AvatarStickerEngine(private val context: Context) {
         // 5. Draw foreground action hands & props (thumbs up, chai cup, mic drop, facepalm, hearts, rain, Zzz)
         drawForegroundActionProps(canvas, template, accent, secondary, wave)
 
-        // 6. Top & bottom bold meme captions
+        // 6. Top & bottom bold meme captions (strictly non-overlapping, bottom-anchored above watermark)
         val topText = customTopCaption.trim().uppercase()
         if (topText.isNotBlank()) {
             drawOutlinedCaption(
                 canvas = canvas,
                 text = topText,
-                y = 40f,
+                anchorY = 40f,
+                anchorFromBottom = false,
                 fillColor = Color.WHITE,
-                textSizePx = if (topText.length > 14) 36f else 44f
+                startTextSizePx = if (topText.length > 14) 34f else 42f,
+                maxHeightPx = 78f
             )
         }
         val bottomText = customBottomCaption.trim().uppercase()
@@ -596,9 +598,11 @@ class AvatarStickerEngine(private val context: Context) {
             drawOutlinedCaption(
                 canvas = canvas,
                 text = bottomText,
-                y = SIZE - 118f,
+                anchorY = SIZE - 52f,
+                anchorFromBottom = true,
                 fillColor = Color.parseColor("#FFB300"),
-                textSizePx = if (bottomText.length > 14) 32f else 38f
+                startTextSizePx = if (bottomText.length > 14) 30f else 36f,
+                maxHeightPx = 74f
             )
         }
 
@@ -913,38 +917,67 @@ class AvatarStickerEngine(private val context: Context) {
     private fun drawOutlinedCaption(
         canvas: Canvas,
         text: String,
-        y: Float,
+        anchorY: Float,
+        anchorFromBottom: Boolean = false,
         fillColor: Int,
-        textSizePx: Float
+        startTextSizePx: Float,
+        maxHeightPx: Float = 80f
     ) {
         val width = SIZE - 76
-        val strokePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = displayTypeface
-            textSize = textSizePx
-            color = Color.parseColor("#080B10")
-            this.style = Paint.Style.STROKE
-            strokeWidth = 11f
-            strokeJoin = Paint.Join.ROUND
+        var currentSize = startTextSizePx
+        var strokePaint: TextPaint
+        var fillPaint: TextPaint
+
+        while (true) {
+            strokePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = displayTypeface
+                textSize = currentSize
+                color = Color.parseColor("#080B10")
+                this.style = Paint.Style.STROKE
+                strokeWidth = (currentSize * 0.25f).coerceIn(7f, 12f)
+                strokeJoin = Paint.Join.ROUND
+            }
+            fillPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = displayTypeface
+                textSize = currentSize
+                color = fillColor
+                this.style = Paint.Style.FILL
+            }
+            val probe = StaticLayout.Builder
+                .obtain(text, 0, text.length, fillPaint, width)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setIncludePad(false)
+                .setLineSpacing(2f, 0.96f)
+                .build()
+            if ((probe.lineCount <= 2 && probe.height.toFloat() <= maxHeightPx) || currentSize <= 20f) {
+                break
+            }
+            currentSize = (currentSize - 2f).coerceAtLeast(20f)
         }
-        val fillPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = displayTypeface
-            textSize = textSizePx
-            color = fillColor
-            this.style = Paint.Style.FILL
-        }
+
         val strokeLayout = StaticLayout.Builder
             .obtain(text, 0, text.length, strokePaint, width)
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setIncludePad(false)
+            .setLineSpacing(2f, 0.96f)
             .setMaxLines(2)
             .build()
         val fillLayout = StaticLayout.Builder
             .obtain(text, 0, text.length, fillPaint, width)
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setIncludePad(false)
+            .setLineSpacing(2f, 0.96f)
             .setMaxLines(2)
             .build()
 
+        val drawY = if (anchorFromBottom) {
+            (anchorY - fillLayout.height.toFloat()).coerceAtLeast(24f)
+        } else {
+            anchorY
+        }
+
         canvas.save()
-        canvas.translate(38f, y)
+        canvas.translate(38f, drawY)
         strokeLayout.draw(canvas)
         fillLayout.draw(canvas)
         canvas.restore()

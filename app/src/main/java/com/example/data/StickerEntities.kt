@@ -63,14 +63,20 @@ enum class BannerNetworkType(val label: String, val badgeLabel: String) {
     }
 }
 
-enum class TicketStatus(val label: String) {
-    OPEN("Open"),
-    REPLIED("Admin Replied"),
-    RESOLVED("Resolved");
+enum class TicketStatus(val label: String, val stepIndex: Int) {
+    OPEN("Open", 0),
+    IN_PROGRESS("In Progress", 1),
+    REPLIED("Admin Replied", 2),
+    CONFIRMED("Confirmed", 3),
+    STOPPED("Stopped", 3),
+    CANCELLED("Cancelled", 3);
 
     companion object {
-        fun fromString(value: String): TicketStatus =
-            entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: OPEN
+        fun fromString(value: String): TicketStatus {
+            val upper = value.trim().uppercase()
+            if (upper == "RESOLVED") return CONFIRMED
+            return entries.firstOrNull { it.name == upper } ?: OPEN
+        }
     }
 }
 
@@ -160,10 +166,14 @@ data class AdBannerEntity(
 data class SupportTicketEntity(
     @PrimaryKey val id: String,
     val userName: String,
+    val userEmail: String = "",
     val category: String,
     val subject: String,
     val message: String,
+    val attachmentPath: String = "",
+    val attachmentBase64: String = "",
     val adminReply: String = "",
     val status: String = TicketStatus.OPEN.name,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
 )

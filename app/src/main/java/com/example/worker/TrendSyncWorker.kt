@@ -35,12 +35,23 @@ class TrendSyncWorker(
         var socialFeedSucceeded = false
         var aiDiscoverySucceeded = false
 
-        // 1. Fetch latest trending memes from social media APIs & auto-update Firestore
+        // 1. Fetch latest trending memes from social media APIs, auto-archive into 12-sticker packs & sync Firestore
         try {
             val memeApi = RealMemeApiService()
             val liveMemes = memeApi.fetchLiveRealMemes()
             if (liveMemes.isNotEmpty()) {
                 socialFeedSucceeded = true
+                val repository = StickerRepository(applicationContext)
+                val rolling = com.example.data.AutoStickerEngine.autoPackLiveInternetStream(
+                    context = applicationContext,
+                    repository = repository,
+                    realMemeApi = memeApi,
+                    incomingMemes = liveMemes,
+                    maxNewPacksPerRun = 2
+                )
+                if (rolling.packsCreated > 0) {
+                    Log.d(TAG, "Autonomous rolling archive created ${rolling.packsCreated} pack(s) (${rolling.stickersArchived} stickers).")
+                }
                 if (isSignedIn) {
                     cloudRepo.syncTrendingMemesToFirestore(liveMemes)
                         .onSuccess { synced ->

@@ -27,6 +27,13 @@ data class AutoDropResult(
     val summaryMessage: String
 )
 
+data class LiveStreamAutoPackResult(
+    val packsCreated: Int,
+    val stickersArchived: Int,
+    val freshTopMemes: List<RealInternetMeme>,
+    val latestPackName: String? = null
+)
+
 private data class DailyAutoPromptSpec(
     val prompt: String,
     val topCaption: String,
@@ -349,7 +356,7 @@ object AutoStickerEngine {
             Log.w(TAG, "Auto custom studio pack generation warning: ${e.message}")
         }
 
-        // 2. AUTO-BUILD CATEGORIZED ONLINE FAMOUS MEME & STICKER PACKS FROM MULTI-API FEED
+        // 2. AUTO-BUILD CATEGORIZED 10-15 STICKER ONLINE PACKS + ROLLING LIVE ARCHIVE FROM MULTI-API FEED (PARALLEL & FAST)
         try {
             val liveMemes = realMemeApi.fetchLiveRealMemes()
             if (liveMemes.isNotEmpty()) {
@@ -363,7 +370,7 @@ object AutoStickerEngine {
                         "auto_viral_${today.replace("-", "")}",
                         "Daily Viral • $displayDay",
                         "Daily Drop"
-                    ) to liveMemes.take(5),
+                    ) to liveMemes.take(12),
                     Triple(
                         "auto_famous_classics",
                         "Famous Meme Classics",
@@ -372,29 +379,31 @@ object AutoStickerEngine {
                         it.category.equals("Famous Memes", ignoreCase = true) ||
                             it.source.contains("Imgflip", ignoreCase = true) ||
                             it.source.contains("Memegen", ignoreCase = true)
-                    }.ifEmpty { liveMemes.drop(3) }.take(5),
+                    }.ifEmpty { liveMemes.drop(6) }.take(12),
                     Triple(
                         "auto_cute_anime_pets",
-                        "Cute Cats & Anime Drops",
+                        "Cute Cats, Dogs & Anime",
                         "Cute & Anime"
                     ) to liveMemes.filter {
                         it.category.contains("Cute", ignoreCase = true) ||
                             it.category.contains("Anime", ignoreCase = true) ||
                             it.source.contains("Cat", ignoreCase = true) ||
+                            it.source.contains("Pet", ignoreCase = true) ||
                             it.source.contains("Nekos", ignoreCase = true)
-                    }.take(5)
+                    }.take(12)
                 )
 
                 for ((meta, bucketMemes) in categoryBuckets) {
                     if (bucketMemes.size < 3) continue
                     val (packId, packName, category) = meta
                     val alreadyHasPack = repository.getPackByIdSync(packId)?.stickers?.size ?: 0
-                    if (alreadyHasPack >= 3 && !forceNow) continue
+                    if (alreadyHasPack >= 10 && !forceNow) continue
 
+                    val downloadedPairs = realMemeApi.downloadMemeBitmapsParallel(bucketMemes, maxConcurrency = 6)
                     val items = mutableListOf<AutoPackStickerItem>()
                     val cloudArr = JSONArray()
-                    for ((idx, meme) in bucketMemes.withIndex()) {
-                        val downloaded = realMemeApi.downloadMemeBitmap(meme.imageUrl) ?: continue
+                    for ((idx, pair) in downloadedPairs.withIndex()) {
+                        val (meme, downloaded) = pair
                         items += AutoPackStickerItem(
                             id = "${packId}_${idx}",
                             bitmap = downloaded,
@@ -461,7 +470,7 @@ object AutoStickerEngine {
                             name = packName,
                             publisher = AvatarStickerEngine.PACK_PUBLISHER_BRAND,
                             category = category,
-                            description = "Auto-updated real online $category stickers + SIGMA OG 1 reaction — made by SIGMA OG 1 • SigmaOG WA Stickers.",
+                            description = "Auto-updated real online $category stickers (${items.size} stickers) + SIGMA OG 1 reaction — made by SIGMA OG 1 • SigmaOG WA Stickers.",
                             trendSource = "Multi-API Live Sync",
                             heatScore = 98,
                             items = items,
@@ -486,6 +495,19 @@ object AutoStickerEngine {
                         }
                     }
                     items.forEach { runCatching { it.bitmap?.recycle() } }
+                }
+
+                // Also graduate overflow live internet stickers into permanent 12-sticker rolling archive packs!
+                val rollingResult = autoPackLiveInternetStream(
+                    context = context,
+                    repository = repository,
+                    realMemeApi = realMemeApi,
+                    incomingMemes = liveMemes,
+                    maxNewPacksPerRun = 2
+                )
+                if (rollingResult.packsCreated > 0) {
+                    packsTouched += rollingResult.packsCreated
+                    stickersCreated += rollingResult.stickersArchived
                 }
             }
         } catch (e: CancellationException) {
@@ -602,6 +624,233 @@ object AutoStickerEngine {
             } else {
                 "Daily auto-stickers are already fresh and up to date!"
             }
+        )
+    }
+
+    /**
+     * Autonomous Rolling Live-Internet Archive Pack Builder (10-15 stickers per pack, default 12).
+     *
+     * How it works:
+     * - The newest live internet stickers stay featured in the top Live Internet Strip.
+     * - Whenever new stickers arrive OR the live feed exceeds the top window, older/previous live
+     *   stickers NEVER vanish — they automatically graduate down into permanent 12-sticker WhatsApp
+     *   packs (`live_net_vol_1`, `live_net_vol_2`, `live_net_vol_3`...) stored in Room and immediately
+     *   ready for 1-click "Add to WhatsApp".
+     * - Runs in parallel (~2s per 12-sticker pack) with zero APK updates required.
+     */
+    suspend fun autoPackLiveInternetStream(
+        context: Context,
+        repository: StickerRepository,
+        realMemeApi: RealMemeApiService,
+        incomingMemes: List<RealInternetMeme>,
+        previousTopMemes: List<RealInternetMeme> = emptyList(),
+        targetPackSize: Int = 12,
+        minPackSize: Int = 10,
+        maxNewPacksPerRun: Int = 3,
+        onProgressPack: (String) -> Unit = {}
+    ): LiveStreamAutoPackResult = withContext(Dispatchers.IO) {
+        val prefs = PreferencesManager(context)
+        val archivedUrls = prefs.getArchivedLiveUrls().toMutableSet()
+        val persistedPrevMemes = prefs.getLastLiveTopMemes()
+        val combinedPreviousTop = (previousTopMemes + persistedPrevMemes)
+            .distinctBy { it.imageUrl }
+            .filter { it.imageUrl !in archivedUrls }
+
+        if (incomingMemes.isEmpty()) {
+            return@withContext LiveStreamAutoPackResult(0, 0, combinedPreviousTop.take(14))
+        }
+
+        val previousTopUrls = (combinedPreviousTop.map { it.imageUrl } + prefs.getLastLiveTopUrls()).toSet()
+        val unarchivedIncoming = incomingMemes
+            .distinctBy { it.imageUrl }
+            .filter { it.imageUrl !in archivedUrls }
+
+        if (unarchivedIncoming.isEmpty() && combinedPreviousTop.isEmpty()) {
+            return@withContext LiveStreamAutoPackResult(0, 0, incomingMemes.take(14))
+        }
+
+        val brandNew = unarchivedIncoming.filter { it.imageUrl !in previousTopUrls }
+        val olderFromPreviousTop = (combinedPreviousTop + unarchivedIncoming.filter { it.imageUrl in previousTopUrls })
+            .distinctBy { it.imageUrl }
+
+        // Newest 14 live internet stickers stay at the TOP strip; ALL displaced previous top stickers + overflow move below into permanent WhatsApp packs!
+        val topWindowCount = 14
+        val topFreshMemes = when {
+            brandNew.size >= topWindowCount -> brandNew.take(topWindowCount)
+            brandNew.isNotEmpty() -> (brandNew + olderFromPreviousTop).distinctBy { it.imageUrl }.take(topWindowCount)
+            else -> olderFromPreviousTop.take(topWindowCount)
+        }
+        val topFreshUrls = topFreshMemes.map { it.imageUrl }.toSet()
+
+        // Displaced previous stickers go FIRST so older stickers NEVER disappear when new ones arrive!
+        val displacedPrevious = olderFromPreviousTop.filter { it.imageUrl !in topFreshUrls }
+        val overflowBrandNew = brandNew.filter { it.imageUrl !in topFreshUrls }
+        val remainingQueue = (displacedPrevious + overflowBrandNew)
+            .distinctBy { it.imageUrl }
+            .toMutableList()
+
+        if (remainingQueue.isEmpty()) {
+            prefs.setLastLiveTopMemes(topFreshMemes)
+            return@withContext LiveStreamAutoPackResult(0, 0, topFreshMemes)
+        }
+
+        var packsCreated = 0
+        var totalArchived = 0
+        var latestPackName: String? = null
+        val newlyArchivedUrls = mutableListOf<String>()
+        val packSize = targetPackSize.coerceIn(10, 15)
+        val maxPackCapacity = 15
+
+        // Step A: If the latest existing rolling pack (`live_net_vol_N`) has fewer than 12 stickers, top it up cleanly first!
+        val currentVol = prefs.getLivePackVolumeCount()
+        if (currentVol > 0 && remainingQueue.isNotEmpty()) {
+            val latestVolId = "live_net_vol_$currentVol"
+            val existingLatest = repository.getPackByIdSync(latestVolId)
+            val existingSize = existingLatest?.stickers?.size ?: 0
+            if (existingLatest != null && existingSize in 1 until packSize) {
+                val slotsFree = (maxPackCapacity - existingSize).coerceAtLeast(1)
+                val topUpBatch = remainingQueue.take(minOf(slotsFree, remainingQueue.size))
+                onProgressPack("Adding ${topUpBatch.size} previous stickers to ${existingLatest.pack.name}...")
+                val downloadedTopUp = realMemeApi.downloadMemeBitmapsParallel(topUpBatch, maxConcurrency = 6)
+                if (downloadedTopUp.isNotEmpty()) {
+                    val topUpItems = downloadedTopUp.mapIndexed { idx, (meme, bmp) ->
+                        val slot = existingSize + idx
+                        AutoPackStickerItem(
+                            id = "${latestVolId}_$slot",
+                            bitmap = bmp,
+                            captionTop = meme.suggestedVinglish.ifBlank { meme.title.take(20) },
+                            captionBottom = "",
+                            voiceText = meme.title,
+                            emojis = when {
+                                meme.category.contains("Cute", ignoreCase = true) -> "😼,❤️"
+                                meme.category.contains("Anime", ignoreCase = true) -> "⚡,🔥"
+                                else -> "😂,🔥"
+                            },
+                            animationStyle = StickerAnimationStyle.entries[slot % StickerAnimationStyle.entries.size],
+                            soundEffectKey = meme.suggestedSfx.key,
+                            accentColorHex = when (slot % 4) {
+                                0 -> "#25D366"
+                                1 -> "#00E5FF"
+                                2 -> "#FFB300"
+                                else -> "#FF3B8D"
+                            },
+                            alreadyComposed = false
+                        )
+                    }
+                    val newTotal = existingSize + topUpItems.size
+                    val savedTopUp = repository.upsertAutoGeneratedPack(
+                        packId = latestVolId,
+                        name = existingLatest.pack.name,
+                        publisher = AvatarStickerEngine.PACK_PUBLISHER_BRAND,
+                        category = "Live Internet",
+                        description = "Auto-archived live internet pack Vol. $currentVol ($newTotal stickers) — made by SIGMA OG 1 • SigmaOG WA Stickers.",
+                        trendSource = "Live Internet Auto-Pack",
+                        heatScore = 99,
+                        items = topUpItems,
+                        isAnimated = false,
+                        appendToExisting = true
+                    )
+                    topUpItems.forEach { runCatching { it.bitmap?.recycle() } }
+                    if (savedTopUp > 0) {
+                        packsCreated++
+                        totalArchived += savedTopUp
+                        latestPackName = existingLatest.pack.name
+                        val topUpUrls = downloadedTopUp.map { it.first.imageUrl }.toSet()
+                        newlyArchivedUrls.addAll(topUpUrls)
+                        remainingQueue.removeAll { it.imageUrl in topUpUrls }
+                    }
+                }
+            }
+        }
+
+        // Step B: Pack remaining displaced previous stickers + overflow into permanent 12-sticker WhatsApp packs (min 3 if old stickers were displaced so ZERO old stickers vanish!)
+        val effectiveMin = if (displacedPrevious.isNotEmpty()) 3 else minPackSize
+        val batches = remainingQueue
+            .chunked(packSize)
+            .filter { it.size >= effectiveMin }
+            .take(maxNewPacksPerRun.coerceIn(1, 5))
+
+        for (batch in batches) {
+            val nextVol = prefs.getNextLivePackVolumeNumber()
+            val packId = "live_net_vol_$nextVol"
+            val dominantCategory = batch
+                .groupingBy { it.category }
+                .eachCount()
+                .maxByOrNull { it.value }
+                ?.key
+                .orEmpty()
+            val shortTheme = when {
+                dominantCategory.contains("Desi", ignoreCase = true) -> "Desi Viral"
+                dominantCategory.contains("Cat", ignoreCase = true) || dominantCategory.contains("Pet", ignoreCase = true) -> "Cute Pets"
+                dominantCategory.contains("Anime", ignoreCase = true) -> "Anime & Gaming"
+                dominantCategory.contains("Wholesome", ignoreCase = true) -> "Wholesome"
+                dominantCategory.contains("Famous", ignoreCase = true) -> "Classic Memes"
+                else -> "Internet Memes"
+            }
+            val packName = "Live $shortTheme • Vol. $nextVol"
+            onProgressPack("Auto-packing $packName (${batch.size} stickers)...")
+
+            val downloadedPairs = realMemeApi.downloadMemeBitmapsParallel(batch, maxConcurrency = 6)
+            if (downloadedPairs.size < 3) {
+                downloadedPairs.forEach { runCatching { it.second.recycle() } }
+                continue
+            }
+
+            val items = downloadedPairs.mapIndexed { idx, (meme, bmp) ->
+                AutoPackStickerItem(
+                    id = "${packId}_$idx",
+                    bitmap = bmp,
+                    captionTop = meme.suggestedVinglish.ifBlank { meme.title.take(20) },
+                    captionBottom = "",
+                    voiceText = meme.title,
+                    emojis = when {
+                        meme.category.contains("Cute", ignoreCase = true) -> "😼,❤️"
+                        meme.category.contains("Anime", ignoreCase = true) -> "⚡,🔥"
+                        else -> "😂,🔥"
+                    },
+                    animationStyle = StickerAnimationStyle.entries[idx % StickerAnimationStyle.entries.size],
+                    soundEffectKey = meme.suggestedSfx.key,
+                    accentColorHex = when (idx % 4) {
+                        0 -> "#25D366"
+                        1 -> "#00E5FF"
+                        2 -> "#FFB300"
+                        else -> "#FF3B8D"
+                    },
+                    alreadyComposed = false
+                )
+            }
+
+            val savedCount = repository.upsertAutoGeneratedPack(
+                packId = packId,
+                name = packName,
+                publisher = AvatarStickerEngine.PACK_PUBLISHER_BRAND,
+                category = "Live Internet",
+                description = "Auto-archived live internet pack Vol. $nextVol (${items.size} stickers) — made by SIGMA OG 1 • SigmaOG WA Stickers.",
+                trendSource = "Live Internet Auto-Pack",
+                heatScore = 99,
+                items = items,
+                isAnimated = false
+            )
+            items.forEach { runCatching { it.bitmap?.recycle() } }
+
+            if (savedCount >= 3) {
+                packsCreated++
+                totalArchived += savedCount
+                latestPackName = packName
+                downloadedPairs.forEach { (meme, _) -> newlyArchivedUrls.add(meme.imageUrl) }
+            }
+        }
+
+        if (newlyArchivedUrls.isNotEmpty()) {
+            prefs.addArchivedLiveUrls(newlyArchivedUrls)
+        }
+        prefs.setLastLiveTopMemes(topFreshMemes)
+
+        LiveStreamAutoPackResult(
+            packsCreated = packsCreated,
+            stickersArchived = totalArchived,
+            freshTopMemes = topFreshMemes,
+            latestPackName = latestPackName
         )
     }
 

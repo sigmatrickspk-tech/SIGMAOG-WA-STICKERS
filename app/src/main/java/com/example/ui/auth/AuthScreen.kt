@@ -25,16 +25,24 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,6 +55,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,13 +65,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.AutofillNode
+import androidx.compose.ui.autofill.AutofillType
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalAutofill
+import androidx.compose.ui.platform.LocalAutofillTree
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -75,13 +92,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CreatePasswordRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetPasswordOption
+import androidx.credentials.PasswordCredential
+import androidx.credentials.exceptions.CreateCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import kotlinx.coroutines.flow.first
 import com.example.R
 import com.example.data.PreferencesManager
 import com.example.security.SecurityUtils
@@ -237,26 +259,160 @@ private suspend fun signInWithGoogleCredentialManager(
     }
 }
 
+private suspend fun savePasswordToAndroidCredentialManager(
+    activity: Activity?,
+    email: String,
+    password: String
+) {
+    if (activity == null || email.isBlank() || password.isBlank()) return
+    try {
+        val credentialManager = CredentialManager.create(activity)
+        val request = CreatePasswordRequest(id = email, password = password)
+        credentialManager.createCredential(activity, request)
+    } catch (e: CreateCredentialCancellationException) {
+        Log.d(TAG, "User dismissed OS password save prompt")
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Android Password Manager save unavailable on this device: ${e.message}")
+    }
+}
+
+private suspend fun fetchSavedPasswordFromCredentialManager(
+    activity: Activity?
+): Pair<String, String>? {
+    if (activity == null) return null
+    return try {
+        val credentialManager = CredentialManager.create(activity)
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(GetPasswordOption())
+            .build()
+        val response = credentialManager.getCredential(activity, request)
+        val cred = response.credential
+        if (cred is PasswordCredential) {
+            cred.id to cred.password
+        } else {
+            null
+        }
+    } catch (e: GetCredentialCancellationException) {
+        null
+    } catch (e: NoCredentialException) {
+        null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Saved password autofill unavailable: ${e.message}")
+        null
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun AuthScreen(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    initialResetEmail: String? = null,
+    initialResetCode: String? = null,
+    onResetLinkConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val preferences = remember(context) { PreferencesManager(context.applicationContext) }
     val scope = rememberCoroutineScope()
+    val autofill = LocalAutofill.current
+    val autofillTree = LocalAutofillTree.current
 
     var isGoogleLoading by remember { mutableStateOf(false) }
     var isEmailLoading by remember { mutableStateOf(false) }
     var isCreateAccountMode by remember { mutableStateOf(false) }
-    var email by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf(initialResetEmail.orEmpty()) }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    var rememberMeChecked by remember { mutableStateOf(true) }
     var captchaChallenge by remember { mutableStateOf(SecurityUtils.generateCaptchaChallenge()) }
     var captchaInput by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var infoMessage by remember { mutableStateOf<String?>(null) }
+    var showForgotPasswordDialog by remember { mutableStateOf(!initialResetCode.isNullOrBlank()) }
+    var showPreLoginTicketDialog by remember { mutableStateOf(false) }
+    var ticketPrefillEmail by remember { mutableStateOf(initialResetEmail.orEmpty()) }
+    var resetEmailInput by remember { mutableStateOf(initialResetEmail.orEmpty()) }
+    var resetCodeInput by remember { mutableStateOf(initialResetCode.orEmpty()) }
+
+    // Load Remember Me preference & remembered email on startup
+    LaunchedEffect(preferences) {
+        val settings = preferences.settingsFlow.first()
+        rememberMeChecked = settings.rememberMeEnabled
+        if (email.isBlank() && settings.rememberMeEnabled && settings.rememberedLoginEmail.isNotBlank()) {
+            email = settings.rememberedLoginEmail
+        }
+    }
+
+    // Register Android Autofill nodes so Gboard / Samsung Keyboard / Google Password Manager
+    // offer saved login credentials directly on the keyboard suggestion strip and auto-fill them
+    val emailAutofillNode = remember {
+        AutofillNode(
+            autofillTypes = listOf(AutofillType.EmailAddress, AutofillType.Username),
+            onFill = { filled ->
+                email = filled.trim()
+                errorMessage = null
+            }
+        )
+    }
+    val passwordAutofillNode = remember {
+        AutofillNode(
+            autofillTypes = listOf(AutofillType.Password),
+            onFill = { filled ->
+                password = filled
+                errorMessage = null
+            }
+        )
+    }
+    LaunchedEffect(autofillTree, emailAutofillNode, passwordAutofillNode) {
+        autofillTree += emailAutofillNode
+        autofillTree += passwordAutofillNode
+    }
+
+    LaunchedEffect(initialResetEmail, initialResetCode) {
+        if (!initialResetCode.isNullOrBlank()) {
+            resetEmailInput = initialResetEmail.orEmpty()
+            resetCodeInput = initialResetCode.orEmpty()
+            email = initialResetEmail.orEmpty()
+            showForgotPasswordDialog = true
+            onResetLinkConsumed()
+        }
+    }
 
     val anyLoading = isGoogleLoading || isEmailLoading
+
+    if (showForgotPasswordDialog) {
+        AuthForgotPasswordDialog(
+            initialEmail = resetEmailInput.ifBlank { email.trim() },
+            initialCode = resetCodeInput,
+            preferences = preferences,
+            onPasswordResetSuccess = { target ->
+                email = target
+                password = ""
+                resetCodeInput = ""
+                showForgotPasswordDialog = false
+                infoMessage = "Password reset successfully! Sign in with your new password."
+            },
+            onOpenSupportTicket = { prefill ->
+                ticketPrefillEmail = prefill.ifBlank { email.trim() }
+                showForgotPasswordDialog = false
+                showPreLoginTicketDialog = true
+            },
+            onDismiss = { showForgotPasswordDialog = false }
+        )
+    }
+
+    if (showPreLoginTicketDialog) {
+        PreLoginSupportTicketDialog(
+            initialEmail = ticketPrefillEmail.ifBlank { email.trim() },
+            onDismiss = { showPreLoginTicketDialog = false },
+            onTicketSubmitted = { msg -> infoMessage = msg }
+        )
+    }
 
     // Defer silent Google auto-sign-in until after MainActivity finishes its initial SurfaceSyncGroup frame
     LaunchedEffect(activity) {
@@ -438,6 +594,30 @@ fun AuthScreen(
                     }
                 }
 
+                if (isCreateAccountMode) {
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = {
+                            username = it.take(40)
+                            errorMessage = null
+                        },
+                        label = { Text("Username / Display Name") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Person,
+                                contentDescription = null,
+                                tint = WhatsAppEmerald
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("username_auth_input"),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                }
+
                 OutlinedTextField(
                     value = email,
                     onValueChange = {
@@ -459,6 +639,16 @@ fun AuthScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onGloballyPositioned { coords ->
+                            emailAutofillNode.boundingBox = coords.boundsInWindow()
+                        }
+                        .onFocusChanged { focusState ->
+                            if (focusState.isFocused) {
+                                autofill?.requestAutofillForNode(emailAutofillNode)
+                            } else {
+                                autofill?.cancelAutofillForNode(emailAutofillNode)
+                            }
+                        }
                         .testTag("email_auth_input"),
                     shape = RoundedCornerShape(14.dp)
                 )
@@ -497,9 +687,123 @@ fun AuthScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onGloballyPositioned { coords ->
+                            passwordAutofillNode.boundingBox = coords.boundsInWindow()
+                        }
+                        .onFocusChanged { focusState ->
+                            if (focusState.isFocused) {
+                                autofill?.requestAutofillForNode(passwordAutofillNode)
+                            } else {
+                                autofill?.cancelAutofillForNode(passwordAutofillNode)
+                            }
+                        }
                         .testTag("password_auth_input"),
                     shape = RoundedCornerShape(14.dp)
                 )
+
+                // Remember Me (Android Password Manager & Keyboard Auto-Fill) + Forgot Password Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                val next = !rememberMeChecked
+                                rememberMeChecked = next
+                                scope.launch {
+                                    preferences.saveRememberMePreference(next, email)
+                                }
+                            }
+                            .padding(end = 6.dp)
+                            .testTag("remember_me_checkbox_row")
+                    ) {
+                        Checkbox(
+                            checked = rememberMeChecked,
+                            onCheckedChange = { checked ->
+                                rememberMeChecked = checked
+                                scope.launch {
+                                    preferences.saveRememberMePreference(checked, email)
+                                }
+                            },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = WhatsAppEmerald,
+                                checkmarkColor = Color(0xFF04210F),
+                                uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            modifier = Modifier.testTag("remember_me_checkbox")
+                        )
+                        Column {
+                            Text(
+                                text = "Remember Me",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Save for keyboard autofill",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    TextButton(
+                        onClick = {
+                            resetEmailInput = email.trim()
+                            showForgotPasswordDialog = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("forgot_password_btn")
+                    ) {
+                        Text(
+                            text = "Forgot Password?",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = ElectricCyan
+                        )
+                    }
+                }
+
+                // 1-Tap Autofill from Android / Google Password Manager (Keyboard Saved Credentials)
+                if (!isCreateAccountMode && activity != null) {
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val saved = fetchSavedPasswordFromCredentialManager(activity)
+                                if (saved != null) {
+                                    email = saved.first
+                                    password = saved.second
+                                    errorMessage = null
+                                    infoMessage = "Saved login credentials auto-filled!"
+                                } else {
+                                    infoMessage = "Tap Email/Password to use Keyboard Autofill, or sign in once with Remember Me checked to save."
+                                }
+                            }
+                        },
+                        enabled = !anyLoading,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .testTag("autofill_saved_credentials_btn"),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        border = BorderStroke(1.dp, OutlineCarbon),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Key,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Auto-Fill Saved Password (Keyboard / Manager)",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                    }
+                }
 
                 // Little Interactive Visual CAPTCHA (No OTP needed!)
                 CaptchaChallengeCard(
@@ -515,6 +819,22 @@ fun AuthScreen(
                         errorMessage = null
                     }
                 )
+
+                infoMessage?.let { msg ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = WhatsAppEmerald.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.5f))
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WhatsAppEmerald,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
 
                 errorMessage?.let { msg ->
                     Surface(
@@ -572,7 +892,11 @@ fun AuthScreen(
                                             val h = SecurityUtils.hashPasscode(cleanPassword, s)
                                             s to h
                                         }
-                                        preferences.registerLocalEmailAccount(cleanEmail, salt, hash)
+                                        preferences.saveRememberMePreference(rememberMeChecked, cleanEmail)
+                                        if (rememberMeChecked) {
+                                            savePasswordToAndroidCredentialManager(activity, cleanEmail, cleanPassword)
+                                        }
+                                        preferences.registerLocalEmailAccount(cleanEmail, salt, hash, username)
                                     }
                                 } else {
                                     if (existingCreds == null) {
@@ -582,7 +906,11 @@ fun AuthScreen(
                                             val h = SecurityUtils.hashPasscode(cleanPassword, s)
                                             s to h
                                         }
-                                        preferences.registerLocalEmailAccount(cleanEmail, salt, hash)
+                                        preferences.saveRememberMePreference(rememberMeChecked, cleanEmail)
+                                        if (rememberMeChecked) {
+                                            savePasswordToAndroidCredentialManager(activity, cleanEmail, cleanPassword)
+                                        }
+                                        preferences.registerLocalEmailAccount(cleanEmail, salt, hash, username)
                                     } else {
                                         val verified = withContext(Dispatchers.Default) {
                                             SecurityUtils.verifyPasscode(
@@ -592,9 +920,13 @@ fun AuthScreen(
                                             )
                                         }
                                         if (verified) {
+                                            preferences.saveRememberMePreference(rememberMeChecked, cleanEmail)
+                                            if (rememberMeChecked) {
+                                                savePasswordToAndroidCredentialManager(activity, cleanEmail, cleanPassword)
+                                            }
                                             preferences.setActiveLocalUserEmail(cleanEmail)
                                         } else {
-                                            errorMessage = "Incorrect password for this email. Retry or switch to Google Sign-In."
+                                            errorMessage = "Incorrect password for this email. Tap 'Forgot Password?' above or contact Support."
                                             captchaChallenge = SecurityUtils.generateCaptchaChallenge()
                                             captchaInput = ""
                                         }
@@ -644,8 +976,23 @@ fun AuthScreen(
                     }
                 }
 
+                // Direct Support & Support Ticket Access right on Login Screen
+                HorizontalDivider(color = OutlineCarbon)
+
+                DirectSupportContactCard(
+                    prefillMessage = buildString {
+                        append("Assalamualaikum SigmaOG Support! I need login / account help")
+                        if (email.isNotBlank()) append(" for ${email.trim()}")
+                        append(".")
+                    },
+                    onOpenSupportTicket = {
+                        ticketPrefillEmail = email.trim()
+                        showPreLoginTicketDialog = true
+                    }
+                )
+
                 Text(
-                    text = "No OTP required • Passwords are salted & hashed locally with PBKDF2-HMAC-SHA256",
+                    text = "No OTP required • Passwords are salted & hashed locally with PBKDF2-HMAC-SHA256 • Stay signed in until sign-out",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center

@@ -148,16 +148,18 @@ service cloud.firestore {
           'adminReply', 'status', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'userId', 'userName', 'category', 'subject', 'message',
-          'adminReply', 'status', 'createdAt', 'updatedAt'
+          'userId', 'userName', 'userEmail', 'category', 'subject', 'message',
+          'attachmentBase64', 'adminReply', 'status', 'createdAt', 'updatedAt'
         ]) &&
         isValidString(data.userId, 1, 128) &&
         isValidString(data.userName, 1, 60) &&
+        (!('userEmail' in data) || isValidString(data.userEmail, 0, 120)) &&
         isValidString(data.category, 1, 40) &&
         isValidString(data.subject, 1, 120) &&
         isValidString(data.message, 1, 1000) &&
+        (!('attachmentBase64' in data) || isValidString(data.attachmentBase64, 0, 80000)) &&
         isValidString(data.adminReply, 0, 1000) &&
-        data.status in ['OPEN', 'REPLIED', 'RESOLVED'] &&
+        data.status in ['OPEN', 'IN_PROGRESS', 'REPLIED', 'CONFIRMED', 'STOPPED', 'CANCELLED', 'RESOLVED'] &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -173,9 +175,11 @@ service cloud.firestore {
       return isValidTicketFields(newData) &&
         newData.userId == oldData.userId &&
         newData.userName == oldData.userName &&
+        newData.get('userEmail', '') == oldData.get('userEmail', '') &&
         newData.category == oldData.category &&
         newData.subject == oldData.subject &&
         newData.message == oldData.message &&
+        newData.get('attachmentBase64', '') == oldData.get('attachmentBase64', '') &&
         newData.createdAt == oldData.createdAt &&
         newData.diff(oldData).affectedKeys().hasOnly([
           'adminReply', 'status', 'updatedAt'

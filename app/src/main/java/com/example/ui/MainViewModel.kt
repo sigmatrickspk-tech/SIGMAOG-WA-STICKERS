@@ -77,6 +77,7 @@ private const val TAG = "SigmaOGViewModel"
 enum class DiscoverFilter(val label: String) {
     FOR_YOU("For You"),
     ALL("All"),
+    LIVE_INTERNET("Live Net"),
     TRENDING("Trending"),
     ANIMATED("Animated"),
     MEMES("Memes"),
@@ -231,6 +232,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isLoadingRealMemes = MutableStateFlow(false)
     val isLoadingRealMemes: StateFlow<Boolean> = _isLoadingRealMemes.asStateFlow()
 
+    private val _liveAutoPackStatus = MutableStateFlow<String?>(null)
+    val liveAutoPackStatus: StateFlow<String?> = _liveAutoPackStatus.asStateFlow()
+
     private val _savingMemeId = MutableStateFlow<String?>(null)
     val savingMemeId: StateFlow<String?> = _savingMemeId.asStateFlow()
 
@@ -293,6 +297,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val matchesFilter = when (filter) {
                 DiscoverFilter.FOR_YOU -> true
                 DiscoverFilter.ALL -> true
+                DiscoverFilter.LIVE_INTERNET -> p.id.startsWith("live_net_") ||
+                    p.id.startsWith("auto_") ||
+                    p.id == "pack_internet_real_memes" ||
+                    p.category.contains("Live", ignoreCase = true) ||
+                    p.trendSource.contains("Live", ignoreCase = true)
                 DiscoverFilter.TRENDING -> p.isTrending
                 DiscoverFilter.ANIMATED -> p.isAnimated
                 DiscoverFilter.MEMES -> p.category.contains("Meme", ignoreCase = true) ||
@@ -355,6 +364,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val matchesFilter = when (filter) {
                 DiscoverFilter.FOR_YOU -> true
                 DiscoverFilter.ALL -> true
+                DiscoverFilter.LIVE_INTERNET -> p.id.startsWith("live_net_") ||
+                    p.id.startsWith("auto_") ||
+                    p.id == "pack_internet_real_memes" ||
+                    p.category.contains("Live", ignoreCase = true) ||
+                    p.trendSource.contains("Live", ignoreCase = true)
                 DiscoverFilter.TRENDING -> p.isTrending
                 DiscoverFilter.ANIMATED -> p.isAnimated || sticker.animationStyle.isNotBlank()
                 DiscoverFilter.MEMES -> p.category.contains("Meme", ignoreCase = true) ||
@@ -545,6 +559,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var cloudFoldersJob: Job? = null
     private var cloudDailyDropsJob: Job? = null
     private var cloudReleaseConfigJob: Job? = null
+    private var cloudTicketsJob: Job? = null
     private var searchInterestSignalJob: Job? = null
     private var lastObservedUid: String? = null
 
@@ -559,11 +574,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch(Dispatchers.IO) {
             preferences.recordAppSessionStart()
-            delay(120L)
-            val needsWatermarkMigration = preferences.getWatermarkVersionApplied() < 1
-            repository.ensureSeeded(forceWatermarkRefresh = needsWatermarkMigration)
-            if (needsWatermarkMigration) {
-                preferences.setWatermarkVersionApplied(1)
+            delay(100L)
+            val needsZeroOverlapMigration = preferences.getWatermarkVersionApplied() < 2
+            repository.ensureSeeded(forceWatermarkRefresh = needsZeroOverlapMigration)
+            if (needsZeroOverlapMigration) {
+                preferences.setWatermarkVersionApplied(2)
             }
             refreshOfflineStorageSize()
             TrendWorkScheduler.setAutoTrendSync(appContext, settings.value.autoTrendSyncEnabled)
@@ -644,6 +659,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         observeCloudActiveBanners()
         observeCloudFavorites()
         observeCloudTrendingMemes()
+        observeCloudSupportTickets()
         observeCloudInterestProfile()
         observeCloudStickerFolders()
         observeCloudDailyDrops()
@@ -917,18 +933,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshRealInternetMemes() {
+    private var liveAutoPackJob: Job? = null
+    private var lastAutoLiveRefreshMillis: Long = System.currentTimeMillis()
+
+    /**
+     * Called automatically every time the user opens or returns to the APK on mobile.
+     * Fetches fresh real memes & online stickers and rolls previous top stickers down into
+     * permanent 10-15 sticker WhatsApp packs below (12s debounce prevents double-firing on dialogs).
+     */
+    fun onAppForegrounded() {
+        val now = System.currentTimeMillis()
+        if (now - lastAutoLiveRefreshMillis < 12_000L) return
+        lastAutoLiveRefreshMillis = now
+        refreshRealInternetMemes(forceFresh = true)
+    }
+
+    fun refreshRealInternetMemes(forceFresh: Boolean = true) {
         if (_isLoadingRealMemes.value) return
+        lastAutoLiveRefreshMillis = System.currentTimeMillis()
         viewModelScope.launch {
             _isLoadingRealMemes.value = true
             try {
-                val memes = realMemeApi.fetchLiveRealMemes()
+                // Snapshot current top live stickers BEFORE overwriting so every previous sticker rolls into a pack below!
+                val previousTopSnapshot = _realInternetMemes.value.toList()
+                val memes = realMemeApi.fetchLiveRealMemes(forceBypassCooldown = forceFresh)
                 if (memes.isNotEmpty()) {
                     _realInternetMemes.value = memes
                     if (FirebaseAuth.getInstance().currentUser != null) {
                         cloudRepo.syncTrendingMemesToFirestore(memes)
                             .onFailure { Log.w(TAG, "Cloud trending memes sync skipped: ${it.message}") }
                     }
+                    // Autonomously archive older/previous live stickers into permanent 12-sticker WhatsApp packs below
+                    // while keeping the freshest live arrivals right at the top strip (zero stickers lost!).
+                    launchAutonomousLivePackRollover(
+                        incomingMemes = memes,
+                        previousTopMemes = previousTopSnapshot,
+                        forceRestart = forceFresh
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -936,6 +977,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 Log.w(TAG, "Real memes fetch failed: ${e.message}")
             } finally {
                 _isLoadingRealMemes.value = false
+            }
+        }
+    }
+
+    private fun launchAutonomousLivePackRollover(
+        incomingMemes: List<RealInternetMeme>,
+        previousTopMemes: List<RealInternetMeme>,
+        forceRestart: Boolean = false
+    ) {
+        if (liveAutoPackJob?.isActive == true) {
+            if (!forceRestart) return
+            liveAutoPackJob?.cancel()
+        }
+        liveAutoPackJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val result = AutoStickerEngine.autoPackLiveInternetStream(
+                    context = appContext,
+                    repository = repository,
+                    realMemeApi = realMemeApi,
+                    incomingMemes = incomingMemes,
+                    previousTopMemes = previousTopMemes,
+                    targetPackSize = 12,
+                    minPackSize = 10,
+                    maxNewPacksPerRun = 3,
+                    onProgressPack = { label -> _liveAutoPackStatus.value = label }
+                )
+                if (result.freshTopMemes.isNotEmpty()) {
+                    _realInternetMemes.value = result.freshTopMemes
+                }
+                if (result.packsCreated > 0) {
+                    refreshOfflineStorageSize()
+                    val latest = result.latestPackName ?: "Live Internet Pack"
+                    _snackbarMessage.value =
+                        "Updated live stickers! Previous stickers saved below in $latest (${result.stickersArchived} ready for WhatsApp)"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Autonomous live rollover warning: ${e.message}")
+            } finally {
+                _liveAutoPackStatus.value = null
             }
         }
     }
@@ -1102,18 +1184,75 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun submitSupportTicket(userName: String, category: String, subject: String, message: String): Boolean {
+    private fun observeCloudSupportTickets() {
+        cloudTicketsJob?.cancel()
+        if (FirebaseAuth.getInstance().currentUser == null) return
+        cloudTicketsJob = viewModelScope.launch {
+            cloudRepo.observeSupportTickets(isAdminMode = false)
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    Log.w(TAG, "Cloud user support tickets stream paused: ${error.message}")
+                }
+                .collect { cloudTickets ->
+                    repository.syncCloudTicketsToLocal(cloudTickets)
+                }
+        }
+    }
+
+    fun submitSupportTicket(
+        userName: String,
+        category: String,
+        subject: String,
+        message: String,
+        screenshotUri: Uri? = null
+    ): Boolean {
         if (subject.isBlank() || message.isBlank()) {
-            _snackbarMessage.value = "Please enter both a subject and message."
+            _snackbarMessage.value = "Please enter both a subject and description."
             return false
         }
         viewModelScope.launch {
-            repository.submitSupportTicket(userName, category, subject, message)
-            if (FirebaseAuth.getInstance().currentUser != null) {
-                cloudRepo.submitSupportTicket(userName, category, subject, message)
-                    .onFailure { Log.w(TAG, "Cloud ticket sync skipped: ${it.message}") }
+            val ticketId = "tkt_${UUID.randomUUID().toString().take(8)}"
+            val firebaseUser = FirebaseAuth.getInstance().currentUser
+            val resolvedEmail = firebaseUser?.email?.trim()?.takeIf { it.isNotBlank() }
+                ?: settings.value.activeLocalUserEmail.trim()
+            val resolvedName = userName.trim().ifBlank {
+                firebaseUser?.displayName?.trim()?.takeIf { it.isNotBlank() }
+                    ?: preferences.getLocalUserDisplayName(resolvedEmail).takeIf { it.isNotBlank() }
+                    ?: resolvedEmail.substringBefore("@").ifBlank { "SigmaOG User" }
             }
-            _snackbarMessage.value = "Support request sent to SigmaOG Admin!"
+
+            val (attachmentPath, attachmentBase64) = if (screenshotUri != null) {
+                repository.prepareTicketScreenshot(screenshotUri, ticketId)
+            } else {
+                "" to ""
+            }
+
+            repository.submitSupportTicket(
+                ticketId = ticketId,
+                userName = resolvedName,
+                userEmail = resolvedEmail,
+                category = category,
+                subject = subject,
+                message = message,
+                attachmentPath = attachmentPath,
+                attachmentBase64 = attachmentBase64
+            )
+            if (firebaseUser != null) {
+                cloudRepo.submitSupportTicket(
+                    ticketId = ticketId,
+                    userName = resolvedName,
+                    userEmail = resolvedEmail,
+                    category = category,
+                    subject = subject,
+                    message = message,
+                    attachmentBase64 = attachmentBase64
+                ).onFailure { Log.w(TAG, "Cloud ticket sync skipped: ${it.message}") }
+            }
+            _snackbarMessage.value = if (attachmentBase64.isNotBlank()) {
+                "Support ticket + screenshot sent to SigmaOG Admin!"
+            } else {
+                "Support ticket sent to SigmaOG Admin!"
+            }
         }
         return true
     }
@@ -1173,12 +1312,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "WhatsApp requires at least 3 stickers per pack. Add $needed more sticker(s) first!"
             }
             is WhatsAppPreparedExport.WhatsAppNotInstalled -> {
-                val shared = WhatsAppExporter.sharePackPreviewFallback(appContext, readyPack)
-                _snackbarMessage.value = if (shared) {
-                    "WhatsApp not detected on this device — opened Share Sheet instead!"
-                } else {
-                    "Install WhatsApp to import '${readyPack.pack.name}' directly in 1 click."
-                }
+                _snackbarMessage.value =
+                    "Install WhatsApp or WhatsApp Business to add '${readyPack.pack.name}' directly as a sticker pack."
             }
         }
     }
@@ -1223,12 +1358,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onWhatsAppExportLaunchFailed(pack: PackWithStickers) {
         viewModelScope.launch {
-            val shared = WhatsAppExporter.sharePackPreviewFallback(appContext, pack)
-            _snackbarMessage.value = if (shared) {
-                "WhatsApp app did not respond — opened Share Sheet instead!"
-            } else {
-                "Could not launch WhatsApp. Please make sure WhatsApp is installed & updated."
-            }
+            _snackbarMessage.value =
+                "WhatsApp or WhatsApp Business was not found on this device. Install WhatsApp to add '${pack.pack.name}' directly as a sticker pack."
         }
     }
 

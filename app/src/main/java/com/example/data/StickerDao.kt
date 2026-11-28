@@ -108,14 +108,25 @@ interface AdBannerDao {
 
 @Dao
 interface SupportTicketDao {
-    @Query("SELECT * FROM support_tickets ORDER BY createdAt DESC")
+    @Query("SELECT * FROM support_tickets ORDER BY updatedAt DESC, createdAt DESC")
     fun observeAllTickets(): Flow<List<SupportTicketEntity>>
+
+    @Query("SELECT * FROM support_tickets WHERE id = :ticketId")
+    suspend fun getTicketByIdSync(ticketId: String): SupportTicketEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTicket(ticket: SupportTicketEntity)
 
-    @Query("UPDATE support_tickets SET adminReply = :reply, status = :status WHERE id = :ticketId")
-    suspend fun replyToTicket(ticketId: String, reply: String, status: String)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTickets(tickets: List<SupportTicketEntity>)
+
+    @Query("UPDATE support_tickets SET adminReply = :reply, status = :status, updatedAt = :updatedAt WHERE id = :ticketId")
+    suspend fun replyToTicket(
+        ticketId: String,
+        reply: String,
+        status: String,
+        updatedAt: Long = System.currentTimeMillis()
+    )
 
     @Query("DELETE FROM support_tickets WHERE id = :ticketId")
     suspend fun deleteTicketById(ticketId: String)

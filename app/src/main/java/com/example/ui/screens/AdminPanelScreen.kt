@@ -101,6 +101,14 @@ import com.example.data.TicketStatus
 import com.example.firebase.CloudAppReleaseConfig
 import com.example.ui.AdminViewModel
 import com.example.ui.CloudSyncState
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Reply
+import com.example.ui.components.TicketScreenshotPreview
+import com.example.ui.components.TicketStatusProgressBar
+import com.example.ui.components.ticketStatusColor
 import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CyberGold
 import com.example.ui.theme.DangerRed
@@ -138,6 +146,8 @@ fun AdminPanelScreen(
     val cloudSyncState by adminViewModel.cloudSyncState.collectAsStateWithLifecycle()
     val cloudPacks by adminViewModel.cloudPacks.collectAsStateWithLifecycle()
     val cloudUsers by adminViewModel.cloudUsers.collectAsStateWithLifecycle()
+    val allManagedUsers by adminViewModel.allManagedUsers.collectAsStateWithLifecycle()
+    val pendingResetEmailLaunch by adminViewModel.pendingResetEmailLaunch.collectAsStateWithLifecycle()
     val cloudDailyDrops by adminViewModel.cloudDailyDrops.collectAsStateWithLifecycle()
     val cloudReleaseConfig by adminViewModel.cloudReleaseConfig.collectAsStateWithLifecycle()
     val apiFailoverSummary by adminViewModel.apiFailoverSummary.collectAsStateWithLifecycle()
@@ -168,11 +178,20 @@ fun AdminPanelScreen(
         }
     }
 
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0=Stickers, 1=Banners, 2=Support, 3=Security
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0=Packs, 1=Users, 2=Support, 3=Auto/API, 4=Banners, 5=Security
+    var selectedTicketFilter by rememberSaveable { mutableStateOf("ALL") }
     var showCreatePackDialog by remember { mutableStateOf(false) }
     var showSessionOutDialog by remember { mutableStateOf(false) }
     var addStickerTargetPackId by remember { mutableStateOf<String?>(null) }
     var expandedPackId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    pendingResetEmailLaunch?.let { resetPayload ->
+        AdminResetLinkDispatchDialog(
+            payload = resetPayload,
+            onCopyText = adminViewModel::copyTextToClipboard,
+            onDismiss = adminViewModel::clearPendingResetEmailLaunch
+        )
+    }
 
     if (showSessionOutDialog) {
         AlertDialog(
@@ -424,28 +443,49 @@ fun AdminPanelScreen(
                         }
                     }
 
-                    // Admin Navigation Tabs
+                    // Admin Navigation Tabs (6 horizontally scrollable M3 chips so labels never squish)
                     item(key = "admin_tabs") {
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            val labels = listOf("Packs", "Auto/API", "Banners", "Support", "Security")
-                            labels.forEachIndexed { idx, label ->
-                                SegmentedButton(
+                        val openTicketCount = remember(supportTickets) {
+                            supportTickets.count {
+                                val st = TicketStatus.fromString(it.status)
+                                st == TicketStatus.OPEN || st == TicketStatus.IN_PROGRESS
+                            }
+                        }
+                        val tabItems = listOf(
+                            "Packs",
+                            "Users (${allManagedUsers.size})",
+                            if (openTicketCount > 0) "Support ($openTicketCount)" else "Support",
+                            "Auto/API",
+                            "Banners",
+                            "Security"
+                        )
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(tabItems.size) { idx ->
+                                FilterChip(
                                     selected = selectedTab == idx,
                                     onClick = {
                                         selectedTab = idx
                                         adminViewModel.recordAdminActivity()
                                     },
-                                    shape = SegmentedButtonDefaults.itemShape(idx, labels.size),
+                                    label = {
+                                        Text(
+                                            text = tabItems[idx],
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = if (selectedTab == idx) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        )
+                                    },
                                     modifier = Modifier.testTag("admin_tab_$idx"),
-                                    colors = SegmentedButtonDefaults.colors(
-                                        activeContainerColor = CyberGold,
-                                        activeContentColor = Color(0xFF1A1200),
-                                        inactiveContainerColor = CarbonSurface,
-                                        inactiveContentColor = Color.White
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = CyberGold,
+                                        selectedLabelColor = Color(0xFF1A1200),
+                                        containerColor = CarbonSurface,
+                                        labelColor = Color.White
                                     )
-                                ) {
-                                    Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                                }
+                                )
                             }
                         }
                     }
@@ -639,10 +679,94 @@ fun AdminPanelScreen(
                         }
 
                         1 -> {
-                            // TAB 1: SELF-HEALING MULTI-API MONITOR, AUTO STICKER GENERATOR & LIVE UPDATE PULL
+                            // TAB 1: USER DIRECTORY, LIVE STATS & SECURE PASSWORD RESET LINKS
+                            item(key = "admin_users_directory") {
+                                AdminUsersOverviewSection(
+                                    users = allManagedUsers,
+                                    onSendResetLink = adminViewModel::sendPasswordResetLinkToUser,
+                                    onCopyText = adminViewModel::copyTextToClipboard
+                                )
+                            }
+                        }
+
+                        2 -> {
+                            // TAB 2: ADMIN SUPPORT TICKET INBOX (OPEN / IN PROGRESS / REPLIED / CONFIRMED / STOPPED / CANCELLED)
+                            item(key = "support_inbox_header") {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "User Support Tickets (${supportTickets.size})",
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White
+                                    )
+                                    val filterOptions = listOf(
+                                        "ALL" to "All (${supportTickets.size})",
+                                        TicketStatus.OPEN.name to "Open",
+                                        TicketStatus.IN_PROGRESS.name to "In Progress",
+                                        TicketStatus.REPLIED.name to "Replied",
+                                        TicketStatus.CONFIRMED.name to "Confirmed",
+                                        TicketStatus.STOPPED.name to "Stopped",
+                                        TicketStatus.CANCELLED.name to "Cancelled"
+                                    )
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(filterOptions) { (key, label) ->
+                                            FilterChip(
+                                                selected = selectedTicketFilter == key,
+                                                onClick = { selectedTicketFilter = key },
+                                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = ElectricCyan,
+                                                    selectedLabelColor = Color(0xFF031F24)
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            val displayedTickets = if (selectedTicketFilter == "ALL") {
+                                supportTickets
+                            } else {
+                                supportTickets.filter {
+                                    TicketStatus.fromString(it.status).name == selectedTicketFilter
+                                }
+                            }
+
+                            if (displayedTickets.isEmpty()) {
+                                item(key = "empty_inbox") {
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = CarbonSurface,
+                                        border = BorderStroke(1.dp, OutlineCarbon)
+                                    ) {
+                                        Text(
+                                            text = if (supportTickets.isEmpty()) {
+                                                "No user support tickets yet. Tickets with screenshots submitted from Support & FAQ appear here automatically."
+                                            } else {
+                                                "No tickets with status '$selectedTicketFilter'."
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(20.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                items(displayedTickets, key = { "adm_tkt_${it.id}" }) { ticket ->
+                                    AdminTicketCard(
+                                        ticket = ticket,
+                                        onReply = { reply, status -> adminViewModel.replySupportTicket(ticket.id, reply, status) },
+                                        onDelete = { adminViewModel.deleteSupportTicket(ticket.id) }
+                                    )
+                                }
+                            }
+                        }
+
+                        3 -> {
+                            // TAB 3: SELF-HEALING MULTI-API MONITOR, AUTO STICKER GENERATOR & LIVE UPDATE PULL
                             item(key = "admin_auto_api_control_panel") {
                                 AdminAutoApiAndReleaseSection(
-                                    cloudUsersCount = cloudUsers.size,
+                                    cloudUsersCount = allManagedUsers.size.coerceAtLeast(cloudUsers.size),
                                     cloudPacksCount = cloudPacks.size,
                                     cloudDropsCount = cloudDailyDrops.size,
                                     apiSummary = apiFailoverSummary,
@@ -655,8 +779,8 @@ fun AdminPanelScreen(
                             }
                         }
 
-                        2 -> {
-                            // TAB 2: TOP AUTO-CAROUSEL BANNER MANAGER (Links / AdSense / Monetag)
+                        4 -> {
+                            // TAB 4: TOP AUTO-CAROUSEL BANNER MANAGER (Links / AdSense / Monetag)
                             item(key = "banner_creator_card") {
                                 AdminBannerCreatorCard(onSaveAdBanner = adminViewModel::saveAdBanner)
                             }
@@ -735,45 +859,8 @@ fun AdminPanelScreen(
                             }
                         }
 
-                        3 -> {
-                            // TAB 3: ADMIN SUPPORT INBOX
-                            item(key = "support_inbox_header") {
-                                Text(
-                                    text = "User Support Inbox (${supportTickets.size})",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = Color.White
-                                )
-                            }
-
-                            if (supportTickets.isEmpty()) {
-                                item(key = "empty_inbox") {
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = CarbonSurface,
-                                        border = BorderStroke(1.dp, OutlineCarbon)
-                                    ) {
-                                        Text(
-                                            text = "No user support tickets yet. Requests submitted from FAQ & Support appear here.",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(20.dp)
-                                        )
-                                    }
-                                }
-                            } else {
-                                items(supportTickets, key = { "adm_tkt_${it.id}" }) { ticket ->
-                                    AdminTicketCard(
-                                        ticket = ticket,
-                                        onReply = { reply, status -> adminViewModel.replySupportTicket(ticket.id, reply, status) },
-                                        onDelete = { adminViewModel.deleteSupportTicket(ticket.id) }
-                                    )
-                                }
-                            }
-                        }
-
-                        4 -> {
-                            // TAB 4: SECURITY, SESSION OUT, PIN & ACCOUNT SIGN-OUT
+                        5 -> {
+                            // TAB 5: SECURITY, SESSION OUT, PIN & ACCOUNT SIGN-OUT
                             item(key = "security_overview") {
                                 AdminSecurityTab(
                                     adminEmail = adminEmail,
@@ -1120,16 +1207,19 @@ private fun AdminTicketCard(
     onReply: (String, TicketStatus) -> Unit,
     onDelete: () -> Unit
 ) {
-    var replyText by remember(ticket.id) { mutableStateOf(ticket.adminReply) }
+    var replyText by remember(ticket.id, ticket.adminReply) { mutableStateOf(ticket.adminReply) }
+    val status = remember(ticket.status) { TicketStatus.fromString(ticket.status) }
+    val statusColor = ticketStatusColor(status)
 
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = CarbonSurface),
-        border = BorderStroke(1.dp, OutlineCarbon)
+        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.5f)),
+        modifier = Modifier.testTag("admin_ticket_card_${ticket.id}")
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1137,13 +1227,35 @@ private fun AdminTicketCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = ticket.subject,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = statusColor.copy(alpha = 0.18f)
+                        ) {
+                            Text(
+                                text = status.label.uppercase(),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = statusColor,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     Text(
-                        text = ticket.subject,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
-                    )
-                    Text(
-                        text = "${ticket.userName} • ${ticket.category} • ${ticket.status}",
+                        text = buildString {
+                            append(ticket.userName)
+                            if (ticket.userEmail.isNotBlank()) append(" (${ticket.userEmail})")
+                            append(" • ")
+                            append(ticket.category)
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = CyberGold
                     )
@@ -1152,41 +1264,115 @@ private fun AdminTicketCard(
                     Icon(Icons.Default.DeleteOutline, contentDescription = "Delete ticket", tint = DangerRed)
                 }
             }
+
+            // Live 4-stage progress bar
+            TicketStatusProgressBar(status = status)
+
             Text(text = ticket.message, style = MaterialTheme.typography.bodyMedium, color = Color.White)
+
+            // Attached user screenshot (tap to zoom)
+            TicketScreenshotPreview(
+                attachmentPath = ticket.attachmentPath,
+                attachmentBase64 = ticket.attachmentBase64
+            )
 
             OutlinedTextField(
                 value = replyText,
-                onValueChange = { replyText = it },
-                label = { Text("Write Admin Reply") },
+                onValueChange = { replyText = it.take(1000) },
+                label = { Text("Write Admin Reply / Status Note") },
                 minLines = 2,
-                modifier = Modifier.fillMaxWidth(),
+                maxLines = 4,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_ticket_reply_input_${ticket.id}"),
                 shape = RoundedCornerShape(12.dp)
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Row 1: In Progress + Send Reply
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onReply(replyText, TicketStatus.IN_PROGRESS) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("admin_ticket_in_progress_${ticket.id}"),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Default.HourglassTop, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("In Progress", style = MaterialTheme.typography.labelMedium)
+                }
                 Button(
                     onClick = { onReply(replyText, TicketStatus.REPLIED) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("admin_ticket_reply_btn_${ticket.id}"),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ElectricCyan,
                         contentColor = Color(0xFF031F24)
-                    )
+                    ),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                 ) {
-                    Text("Send Reply", style = MaterialTheme.typography.labelMedium)
+                    Icon(Icons.Default.Reply, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Send Reply", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
                 }
+            }
+
+            // Row 2: Confirm + Stop + Cancel
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Button(
-                    onClick = { onReply(replyText.ifBlank { "Resolved by SigmaOG Admin." }, TicketStatus.RESOLVED) },
-                    modifier = Modifier.weight(1f),
+                    onClick = { onReply(replyText, TicketStatus.CONFIRMED) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("admin_ticket_confirm_${ticket.id}"),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = WhatsAppEmerald,
                         contentColor = Color(0xFF04210F)
-                    )
+                    ),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
                 ) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Mark Resolved", style = MaterialTheme.typography.labelMedium)
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Confirm", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                }
+                OutlinedButton(
+                    onClick = { onReply(replyText, TicketStatus.STOPPED) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("admin_ticket_stop_${ticket.id}"),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Color(0xFFFF8A3D).copy(alpha = 0.8f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF8A3D)),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Default.Block, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Stop", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                }
+                OutlinedButton(
+                    onClick = { onReply(replyText, TicketStatus.CANCELLED) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("admin_ticket_cancel_${ticket.id}"),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.8f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Default.Cancel, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Cancel", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                 }
             }
         }

@@ -22,7 +22,7 @@ object TrendWorkScheduler {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
-            val request = PeriodicWorkRequestBuilder<TrendSyncWorker>(6, TimeUnit.HOURS)
+            val request = PeriodicWorkRequestBuilder<TrendSyncWorker>(3, TimeUnit.HOURS)
                 .setConstraints(constraints)
                 .setBackoffCriteria(
                     BackoffPolicy.EXPONENTIAL,

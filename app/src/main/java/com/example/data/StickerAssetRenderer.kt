@@ -153,6 +153,41 @@ class StickerAssetRenderer(private val context: Context) {
     }
 
     /**
+     * Renders a true multi-frame 512x512 Animated WebP (VP8X + ANIM + ANMF) sticker
+     * for Emoji, Greeting, or Meme packs so WhatsApp imports it as a genuine Animated Sticker Pack.
+     */
+    fun renderAnimatedMemeStickerToWebP(
+        sticker: StickerEntity,
+        isVoiced: Boolean,
+        frameCount: Int = 6,
+        frameDurationMs: Int = 125
+    ): File {
+        val outFile = getStickerFile(sticker.packId, sticker.fileName)
+        val baseBitmap = createMemeStickerBitmap(
+            sticker = sticker,
+            isVoiced = isVoiced,
+            isAnimated = true
+        )
+        val style = StickerAnimationStyle.fromString(sticker.animationStyle)
+        val frames = AnimatedWebpEncoder.generateMotionFrames(
+            baseBitmap = baseBitmap,
+            frameCount = frameCount,
+            animationStyle = style
+        )
+        val encoded = AnimatedWebpEncoder.encodeFramesToAnimatedWebP(
+            frames = frames,
+            frameDurationMs = frameDurationMs,
+            outFile = outFile
+        )
+        frames.forEach { runCatching { it.recycle() } }
+        if (!encoded) {
+            writeWhatsAppWebP(baseBitmap, outFile)
+        }
+        baseBitmap.recycle()
+        return outFile
+    }
+
+    /**
      * Stamps the "made by SIGMAOG1" pill cleanly onto an existing custom sticker WebP file on disk.
      */
     fun stampWatermarkOnExistingStickerFile(file: File): Boolean {
@@ -472,17 +507,33 @@ class StickerAssetRenderer(private val context: Context) {
 
         val textColor = runCatching { Color.parseColor(textColorHex) }.getOrDefault(Color.WHITE)
         if (topCaption.isNotBlank()) {
-            drawOutlinedMemeText(canvas, topCaption.uppercase(), 42f, 44f, STICKER_SIZE - 84, textColor, 46f)
+            drawFittedOutlinedMemeText(
+                canvas = canvas,
+                text = topCaption.uppercase(),
+                x = 40f,
+                anchorY = 44f,
+                anchorFromBottom = false,
+                width = STICKER_SIZE - 80,
+                fillColor = textColor,
+                startTextSizePx = 44f,
+                minTextSizePx = 24f,
+                maxLines = 2,
+                maxHeightPx = 92f
+            )
         }
         if (bottomCaption.isNotBlank()) {
-            drawOutlinedMemeText(
-                canvas,
-                bottomCaption.uppercase(),
-                42f,
-                STICKER_SIZE - 154f,
-                STICKER_SIZE - 84,
-                textColor,
-                46f
+            drawFittedOutlinedMemeText(
+                canvas = canvas,
+                text = bottomCaption.uppercase(),
+                x = 40f,
+                anchorY = 454f,
+                anchorFromBottom = true,
+                width = STICKER_SIZE - 80,
+                fillColor = textColor,
+                startTextSizePx = 42f,
+                minTextSizePx = 24f,
+                maxLines = 2,
+                maxHeightPx = 88f
             )
         }
 
@@ -565,22 +616,23 @@ class StickerAssetRenderer(private val context: Context) {
             canvas.drawPath(ray, rayPaint)
         }
 
-        // Glowing central emblem ring
+        // Glowing central emblem ring positioned safely in upper-center so captions never collide
+        val emblemCy = 186f
         canvas.drawCircle(
             cx,
-            cy,
-            122f,
+            emblemCy,
+            106f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb(165, 10, 14, 22)
             }
         )
         canvas.drawCircle(
             cx,
-            cy,
-            122f,
+            emblemCy,
+            106f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.style = Paint.Style.STROKE
-                strokeWidth = 10f
+                strokeWidth = 9f
                 color = secondary
             }
         )
@@ -588,37 +640,49 @@ class StickerAssetRenderer(private val context: Context) {
         // Expressive emoji hero graphic derived from prompt / emojis
         val heroEmoji = pickEmojiForPrompt(prompt, emojis)
         val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 144f
+            textSize = 128f
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText(heroEmoji, cx, cy + 48f, emojiPaint)
+        canvas.drawText(heroEmoji, cx, emblemCy + 44f, emojiPaint)
 
-        // Top style pill
-        drawCornerPill(canvas, style.label.uppercase().take(10), 44f, 40f, secondary, Color.parseColor("#0B0E14"))
-        drawCornerPill(canvas, "AUTO OG", STICKER_SIZE - 166f, 40f, Color.parseColor("#25D366"), Color.parseColor("#04210F"))
+        // Compact top style pills
+        drawCornerPill(canvas, style.label.uppercase().take(10), 42f, 34f, secondary, Color.parseColor("#0B0E14"))
+        drawCornerPill(canvas, "AUTO OG", STICKER_SIZE - 156f, 34f, Color.parseColor("#25D366"), Color.parseColor("#04210F"))
 
-        // Bold meme captions
+        // Non-overlapping measured top & bottom captions strictly above the watermark (y <= 454)
         val cleanTop = captionTop.trim().ifBlank { prompt.trim().take(22).uppercase() }
-        if (cleanTop.isNotBlank()) {
-            drawOutlinedMemeText(
+        val topEndY = if (cleanTop.isNotBlank()) {
+            val h = drawFittedOutlinedMemeText(
                 canvas = canvas,
                 text = cleanTop.uppercase(),
                 x = 38f,
-                y = 294f,
+                anchorY = 304f,
+                anchorFromBottom = false,
                 width = STICKER_SIZE - 76,
                 fillColor = Color.WHITE,
-                textSizePx = if (cleanTop.length > 16) 40f else 48f
+                startTextSizePx = if (cleanTop.length > 14) 38f else 44f,
+                minTextSizePx = 22f,
+                maxLines = 2,
+                maxHeightPx = 74f
             )
+            304f + h
+        } else {
+            304f
         }
         if (captionBottom.isNotBlank()) {
-            drawOutlinedMemeText(
+            val maxBottomH = (454f - (topEndY + 8f)).coerceIn(36f, 70f)
+            drawFittedOutlinedMemeText(
                 canvas = canvas,
                 text = captionBottom.uppercase(),
                 x = 38f,
-                y = STICKER_SIZE - 134f,
+                anchorY = 454f,
+                anchorFromBottom = true,
                 width = STICKER_SIZE - 76,
                 fillColor = Color.parseColor("#FFB300"),
-                textSizePx = 36f
+                startTextSizePx = 32f,
+                minTextSizePx = 20f,
+                maxLines = 2,
+                maxHeightPx = maxBottomH
             )
         }
 
@@ -695,16 +759,17 @@ class StickerAssetRenderer(private val context: Context) {
             cropped.recycle()
             bgDrawable.recycle()
 
-            // Rich dark gradient overlay so bold Vinglish punchline reads crisply
+            // Balanced top & bottom dark scrims so captions pop cleanly while keeping subject face bright
             val overlay = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = LinearGradient(
                     0f, 0f, 0f, STICKER_SIZE.toFloat(),
                     intArrayOf(
-                        Color.argb(120, 11, 14, 20),
-                        Color.argb(55, 11, 14, 20),
-                        Color.argb(225, 11, 14, 20)
+                        Color.argb(175, 10, 14, 22),
+                        Color.argb(28, 10, 14, 22),
+                        Color.argb(36, 10, 14, 22),
+                        Color.argb(215, 10, 14, 22)
                     ),
-                    floatArrayOf(0f, 0.45f, 1f),
+                    floatArrayOf(0f, 0.30f, 0.65f, 1f),
                     Shader.TileMode.CLAMP
                 )
             }
@@ -719,21 +784,21 @@ class StickerAssetRenderer(private val context: Context) {
             }
             canvas.drawRect(cardRect, gradPaint)
 
-            // Stylized comic halftone burst circles
+            // Stylized comic halftone burst circles & warm ambient sparkle
             val burstPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(42, 255, 255, 255)
+                color = Color.argb(46, 255, 255, 255)
             }
-            canvas.drawCircle(STICKER_SIZE * 0.82f, STICKER_SIZE * 0.22f, 110f, burstPaint)
-            canvas.drawCircle(STICKER_SIZE * 0.16f, STICKER_SIZE * 0.80f, 95f, burstPaint)
+            canvas.drawCircle(STICKER_SIZE * 0.82f, STICKER_SIZE * 0.20f, 104f, burstPaint)
+            canvas.drawCircle(STICKER_SIZE * 0.16f, STICKER_SIZE * 0.78f, 88f, burstPaint)
 
-            // Bold comic speed lines / accent stripe
+            // Subtle lower contrast band for crisp text legibility
             val stripePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(55, 11, 14, 20)
+                color = Color.argb(95, 9, 13, 20)
                 style = Paint.Style.FILL
             }
             val ribbon = Path().apply {
-                moveTo(0f, STICKER_SIZE * 0.62f)
-                lineTo(STICKER_SIZE.toFloat(), STICKER_SIZE * 0.50f)
+                moveTo(0f, STICKER_SIZE * 0.56f)
+                lineTo(STICKER_SIZE.toFloat(), STICKER_SIZE * 0.52f)
                 lineTo(STICKER_SIZE.toFloat(), STICKER_SIZE.toFloat())
                 lineTo(0f, STICKER_SIZE.toFloat())
                 close()
@@ -741,46 +806,119 @@ class StickerAssetRenderer(private val context: Context) {
             canvas.drawPath(ribbon, stripePaint)
         }
 
-        // Giant expressive center emoji badge when no custom photo background
+        // Giant glossy emoji centerpiece for emoji & daily greeting stickers (no background photo)
         val primaryEmoji = sticker.emojis.split(",").firstOrNull()?.trim().orEmpty().ifBlank { "🔥" }
+        val hasTopPills = (bgDrawable != null) && (isVoiced || isAnimated)
         if (bgDrawable == null) {
+            val emojiCy = 178f
+            canvas.drawCircle(
+                STICKER_SIZE / 2f,
+                emojiCy,
+                104f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(120, 8, 12, 18)
+                }
+            )
+            canvas.drawCircle(
+                STICKER_SIZE / 2f,
+                emojiCy,
+                104f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 7f
+                    color = Color.argb(180, 255, 255, 255)
+                }
+            )
             val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = 152f
+                textSize = 136f
                 textAlign = Paint.Align.CENTER
             }
-            canvas.drawText(primaryEmoji, STICKER_SIZE / 2f, 215f, emojiPaint)
+            canvas.drawText(primaryEmoji, STICKER_SIZE / 2f, emojiCy + 48f, emojiPaint)
+        } else {
+            // Compact corner badges only on voiced/animated meme cards so they never crowd captions
+            if (isVoiced) {
+                drawCornerPill(canvas, "VOICED", 44f, 34f, Color.parseColor("#FFB300"), Color.parseColor("#1A1200"))
+            }
+            if (isAnimated) {
+                drawCornerPill(canvas, "LIVE FX", STICKER_SIZE - 156f, 34f, Color.parseColor("#FF3B8D"), Color.WHITE)
+            }
         }
 
-        // Top corner badges for Voiced / Animated
-        if (isVoiced) {
-            drawCornerPill(canvas, "VOICED", 46f, 44f, Color.parseColor("#FFB300"), Color.parseColor("#1A1200"))
-        }
-        if (isAnimated) {
-            drawCornerPill(canvas, "LIVE FX", STICKER_SIZE - 166f, 44f, Color.parseColor("#FF3B8D"), Color.WHITE)
-        }
+        // Mathematically guaranteed ZERO-OVERLAP caption placement
+        val cleanTop = sticker.captionTop.trim().uppercase()
+        val cleanBottom = sticker.captionBottom.trim().uppercase()
 
-        // Bold Vinglish Main Text
-        val topY = if (bgDrawable == null) 256f else 286f
-        drawOutlinedMemeText(
-            canvas = canvas,
-            text = sticker.captionTop.uppercase(),
-            x = 40f,
-            y = topY,
-            width = STICKER_SIZE - 80,
-            fillColor = Color.WHITE,
-            textSizePx = if (sticker.captionTop.length > 16) 44f else 54f
-        )
+        if (bgDrawable != null) {
+            // Photo Meme layout: Top caption at top safe zone (y = 74..164), Face unobstructed in middle, Bottom caption anchored upward from y = 454!
+            val topStartY = if (hasTopPills) 72f else 42f
+            if (cleanTop.isNotBlank()) {
+                drawFittedOutlinedMemeText(
+                    canvas = canvas,
+                    text = cleanTop,
+                    x = 38f,
+                    anchorY = topStartY,
+                    anchorFromBottom = false,
+                    width = STICKER_SIZE - 76,
+                    fillColor = Color.WHITE,
+                    startTextSizePx = if (cleanTop.length > 15) 38f else 46f,
+                    minTextSizePx = 22f,
+                    maxLines = 2,
+                    maxHeightPx = 92f
+                )
+            }
+            if (cleanBottom.isNotBlank()) {
+                drawFittedOutlinedMemeText(
+                    canvas = canvas,
+                    text = cleanBottom,
+                    x = 38f,
+                    anchorY = 454f,
+                    anchorFromBottom = true,
+                    width = STICKER_SIZE - 76,
+                    fillColor = Color.parseColor("#FFB300"),
+                    startTextSizePx = if (cleanBottom.length > 18) 32f else 36f,
+                    minTextSizePx = 20f,
+                    maxLines = 2,
+                    maxHeightPx = 82f
+                )
+            }
+        } else {
+            // Emoji / Greeting Sticker layout: Hero Emoji (y = 74..282), Top Caption (294..372), Bottom Caption (strictly >= topEnd + 8 and <= 454)
+            val topStartY = 294f
+            val topEndY = if (cleanTop.isNotBlank()) {
+                val measuredTopH = drawFittedOutlinedMemeText(
+                    canvas = canvas,
+                    text = cleanTop,
+                    x = 36f,
+                    anchorY = topStartY,
+                    anchorFromBottom = false,
+                    width = STICKER_SIZE - 72,
+                    fillColor = Color.WHITE,
+                    startTextSizePx = if (cleanTop.length > 14) 38f else 46f,
+                    minTextSizePx = 22f,
+                    maxLines = 2,
+                    maxHeightPx = if (cleanBottom.isBlank()) 128f else 82f
+                )
+                topStartY + measuredTopH
+            } else {
+                topStartY
+            }
 
-        if (sticker.captionBottom.isNotBlank()) {
-            drawOutlinedMemeText(
-                canvas = canvas,
-                text = sticker.captionBottom.uppercase(),
-                x = 40f,
-                y = STICKER_SIZE - 134f,
-                width = STICKER_SIZE - 80,
-                fillColor = Color.parseColor("#FFB300"),
-                textSizePx = 36f
-            )
+            if (cleanBottom.isNotBlank()) {
+                val availableBottomH = (454f - (topEndY + 8f)).coerceIn(34f, 68f)
+                drawFittedOutlinedMemeText(
+                    canvas = canvas,
+                    text = cleanBottom,
+                    x = 36f,
+                    anchorY = 454f,
+                    anchorFromBottom = true,
+                    width = STICKER_SIZE - 72,
+                    fillColor = Color.parseColor("#FFB300"),
+                    startTextSizePx = 32f,
+                    minTextSizePx = 20f,
+                    maxLines = 2,
+                    maxHeightPx = availableBottomH
+                )
+            }
         }
 
         canvas.restore()
@@ -801,13 +939,14 @@ class StickerAssetRenderer(private val context: Context) {
     }
 
     /**
-     * Stamps a clean, readable "made by SIGMAOG1" watermark pill onto every sticker image.
+     * Stamps a clean, readable "made by SIGMAOG1" watermark pill strictly inside y = 466..494
+     * so it NEVER collides with captions above y = 454.
      */
     fun drawSigmaWatermark(canvas: Canvas) {
-        val pillWidth = 228f
-        val pillHeight = 32f
+        val pillWidth = 216f
+        val pillHeight = 28f
         val left = (STICKER_SIZE - pillWidth) / 2f
-        val top = STICKER_SIZE - 52f
+        val top = STICKER_SIZE - 44f
         val rect = RectF(left, top, left + pillWidth, top + pillHeight)
 
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -817,14 +956,14 @@ class StickerAssetRenderer(private val context: Context) {
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#25D366")
             style = Paint.Style.STROKE
-            strokeWidth = 2.5f
+            strokeWidth = 2.2f
         }
-        canvas.drawRoundRect(rect, 16f, 16f, bgPaint)
-        canvas.drawRoundRect(rect, 16f, 16f, borderPaint)
+        canvas.drawRoundRect(rect, 14f, 14f, bgPaint)
+        canvas.drawRoundRect(rect, 14f, 14f, borderPaint)
 
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 18f
+            textSize = 16.5f
             typeface = Typeface.create(displayTypeface, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
             letterSpacing = 0.04f
@@ -841,18 +980,97 @@ class StickerAssetRenderer(private val context: Context) {
         bgColor: Int,
         textColor: Int
     ) {
-        val pillRect = RectF(left, top, left + 120f, top + 40f)
+        val pillRect = RectF(left, top, left + 112f, top + 30f)
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgColor }
-        canvas.drawRoundRect(pillRect, 20f, 20f, bgPaint)
+        canvas.drawRoundRect(pillRect, 15f, 15f, bgPaint)
 
         val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = textColor
-            textSize = 21f
+            textSize = 17f
             typeface = Typeface.create(displayTypeface, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
         val textY = pillRect.centerY() - (txtPaint.descent() + txtPaint.ascent()) / 2f
         canvas.drawText(label, pillRect.centerX(), textY, txtPaint)
+    }
+
+    /**
+     * Auto-fits outlined meme text within [maxHeightPx] and [maxLines] so text NEVER clips
+     * or overlaps neighboring captions or the bottom watermark. Returns the exact rendered height.
+     */
+    private fun drawFittedOutlinedMemeText(
+        canvas: Canvas,
+        text: String,
+        x: Float,
+        anchorY: Float,
+        anchorFromBottom: Boolean,
+        width: Int,
+        fillColor: Int,
+        startTextSizePx: Float,
+        minTextSizePx: Float = 20f,
+        maxLines: Int = 2,
+        maxHeightPx: Float = 88f
+    ): Float {
+        var currentSize = startTextSizePx
+        var fillLayout: StaticLayout
+        var strokePaint: TextPaint
+        var fillPaint: TextPaint
+
+        while (true) {
+            strokePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = Typeface.create(displayTypeface, Typeface.BOLD)
+                textSize = currentSize
+                style = Paint.Style.STROKE
+                strokeWidth = (currentSize * 0.24f).coerceIn(7f, 13f)
+                strokeJoin = Paint.Join.ROUND
+                color = Color.parseColor("#0B0E14")
+            }
+            fillPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = Typeface.create(displayTypeface, Typeface.BOLD)
+                textSize = currentSize
+                style = Paint.Style.FILL
+                color = fillColor
+            }
+            fillLayout = StaticLayout.Builder.obtain(text, 0, text.length, fillPaint, width)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setIncludePad(false)
+                .setLineSpacing(2f, 0.96f)
+                .build()
+
+            val fitsLines = fillLayout.lineCount <= maxLines
+            val fitsHeight = fillLayout.height.toFloat() <= maxHeightPx
+            if ((fitsLines && fitsHeight) || currentSize <= minTextSizePx) {
+                break
+            }
+            currentSize = (currentSize - 2f).coerceAtLeast(minTextSizePx)
+        }
+
+        val finalFillLayout = StaticLayout.Builder.obtain(text, 0, text.length, fillPaint, width)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setIncludePad(false)
+            .setLineSpacing(2f, 0.96f)
+            .setMaxLines(maxLines)
+            .build()
+        val finalStrokeLayout = StaticLayout.Builder.obtain(text, 0, text.length, strokePaint, width)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setIncludePad(false)
+            .setLineSpacing(2f, 0.96f)
+            .setMaxLines(maxLines)
+            .build()
+
+        val drawTopY = if (anchorFromBottom) {
+            (anchorY - finalFillLayout.height.toFloat()).coerceAtLeast(24f)
+        } else {
+            anchorY
+        }
+
+        canvas.save()
+        canvas.translate(x, drawTopY)
+        finalStrokeLayout.draw(canvas)
+        finalFillLayout.draw(canvas)
+        canvas.restore()
+
+        return finalFillLayout.height.toFloat()
     }
 
     private fun drawOutlinedMemeText(
@@ -864,35 +1082,19 @@ class StickerAssetRenderer(private val context: Context) {
         fillColor: Int,
         textSizePx: Float
     ) {
-        val strokePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create(displayTypeface, Typeface.BOLD)
-            textSize = textSizePx
-            style = Paint.Style.STROKE
-            strokeWidth = 14f
-            strokeJoin = Paint.Join.ROUND
-            color = Color.parseColor("#0B0E14")
-        }
-        val fillPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create(displayTypeface, Typeface.BOLD)
-            textSize = textSizePx
-            style = Paint.Style.FILL
-            color = fillColor
-        }
-
-        val strokeLayout = StaticLayout.Builder.obtain(text, 0, text.length, strokePaint, width)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setMaxLines(2)
-            .build()
-        val fillLayout = StaticLayout.Builder.obtain(text, 0, text.length, fillPaint, width)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setMaxLines(2)
-            .build()
-
-        canvas.save()
-        canvas.translate(x, y)
-        strokeLayout.draw(canvas)
-        fillLayout.draw(canvas)
-        canvas.restore()
+        drawFittedOutlinedMemeText(
+            canvas = canvas,
+            text = text,
+            x = x,
+            anchorY = y,
+            anchorFromBottom = false,
+            width = width,
+            fillColor = fillColor,
+            startTextSizePx = textSizePx,
+            minTextSizePx = 22f,
+            maxLines = 2,
+            maxHeightPx = 96f
+        )
     }
 
     private fun buildCutoutPath(rect: RectF, shape: StickerCutoutShape): Path {

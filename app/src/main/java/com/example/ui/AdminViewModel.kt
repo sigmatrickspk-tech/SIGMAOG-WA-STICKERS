@@ -45,6 +45,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
+import com.example.data.LocalEmailUserRecord
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.tasks.await
+import java.net.URLEncoder
+
 private const val TAG = "AdminViewModel"
 private const val MAX_FAILED_PIN_ATTEMPTS = 5
 private const val PIN_LOCKOUT_SECONDS = 30
@@ -54,6 +59,29 @@ sealed interface CloudSyncState {
     data object Ready : CloudSyncState
     data class Error(val message: String) : CloudSyncState
 }
+
+data class ManagedUserItem(
+    val id: String,
+    val displayName: String,
+    val email: String,
+    val authProvider: String, // "Google" or "Email"
+    val photoUrl: String = "",
+    val whatsappExportsCount: Int = 0,
+    val customStickersCount: Int = 0,
+    val savedPacksCount: Int = 0,
+    val ticketCount: Int = 0,
+    val createdAtMillis: Long = 0L,
+    val lastLoginAtMillis: Long = 0L,
+    val hasActiveResetToken: Boolean = false
+)
+
+data class AdminResetEmailLaunch(
+    val email: String,
+    val displayName: String,
+    val resetCode: String,
+    val resetDeepLink: String,
+    val firebaseResetTriggered: Boolean
+)
 
 /**
  * Dedicated AdminViewModel powering the Scaffold-based Admin Panel.
@@ -90,6 +118,92 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _cloudUsers = MutableStateFlow<List<CloudUserProfile>>(emptyList())
     val cloudUsers: StateFlow<List<CloudUserProfile>> = _cloudUsers.asStateFlow()
+
+    private val localEmailUsers: StateFlow<List<LocalEmailUserRecord>> = preferences.observeLocalEmailAccounts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val allManagedUsers: StateFlow<List<ManagedUserItem>> = combine(
+        _cloudUsers,
+        localEmailUsers,
+        localTickets,
+        settings
+    ) { cloudList, emailList, tickets, appSettings ->
+        val ticketsByEmail = tickets
+            .filter { it.userEmail.isNotBlank() }
+            .groupingBy { it.userEmail.trim().lowercase() }
+            .eachCount()
+
+        val mergedByKey = LinkedHashMap<String, ManagedUserItem>()
+
+        cloudList.forEach { cu ->
+            val key = cu.email.trim().lowercase().ifBlank { cu.userId }
+            val createdMs = cu.createdAt?.toDate()?.time ?: 0L
+            val lastMs = cu.lastLoginAt?.toDate()?.time ?: createdMs
+            mergedByKey[key] = ManagedUserItem(
+                id = cu.userId.ifBlank { cu.id },
+                displayName = cu.displayName.ifBlank { cu.email.substringBefore("@").ifBlank { "SigmaOG User" } },
+                email = cu.email.trim(),
+                authProvider = "Google",
+                photoUrl = cu.photoUrl,
+                whatsappExportsCount = cu.whatsappExportsCount,
+                customStickersCount = cu.customStickersCount,
+                savedPacksCount = cu.savedPacksCount,
+                ticketCount = ticketsByEmail[cu.email.trim().lowercase()] ?: 0,
+                createdAtMillis = createdMs,
+                lastLoginAtMillis = lastMs
+            )
+        }
+
+        emailList.forEach { lu ->
+            val key = lu.email.trim().lowercase()
+            val existing = mergedByKey[key]
+            if (existing == null) {
+                val isActiveLocal = appSettings.activeLocalUserEmail.equals(key, ignoreCase = true)
+                mergedByKey[key] = ManagedUserItem(
+                    id = "email_${SecurityUtils.sha256ShortId(key)}",
+                    displayName = lu.username.ifBlank { key.substringBefore("@") },
+                    email = key,
+                    authProvider = "Email",
+                    whatsappExportsCount = if (isActiveLocal) appSettings.totalWhatsAppExports else 0,
+                    customStickersCount = if (isActiveLocal) appSettings.totalStickersEdited else 0,
+                    savedPacksCount = 0,
+                    ticketCount = ticketsByEmail[key] ?: 0,
+                    createdAtMillis = lu.createdAtMillis,
+                    lastLoginAtMillis = lu.lastLoginAtMillis,
+                    hasActiveResetToken = lu.hasActiveResetToken
+                )
+            } else {
+                mergedByKey[key] = existing.copy(
+                    hasActiveResetToken = lu.hasActiveResetToken
+                )
+            }
+        }
+
+        // Also ensure current signed-in Firebase user appears even if offline
+        val currentFb = FirebaseAuth.getInstance().currentUser
+        val currentFbEmail = currentFb?.email?.trim()?.lowercase().orEmpty()
+        if (currentFb != null && currentFbEmail.isNotBlank() && !mergedByKey.containsKey(currentFbEmail)) {
+            mergedByKey[currentFbEmail] = ManagedUserItem(
+                id = currentFb.uid,
+                displayName = currentFb.displayName?.takeIf { it.isNotBlank() }
+                    ?: currentFbEmail.substringBefore("@"),
+                email = currentFbEmail,
+                authProvider = "Google",
+                photoUrl = currentFb.photoUrl?.toString().orEmpty(),
+                whatsappExportsCount = appSettings.totalWhatsAppExports,
+                customStickersCount = appSettings.totalStickersEdited,
+                savedPacksCount = allLocalPacks.value.count { it.pack.isDownloadedOffline },
+                ticketCount = ticketsByEmail[currentFbEmail] ?: 0,
+                createdAtMillis = currentFb.metadata?.creationTimestamp ?: 0L,
+                lastLoginAtMillis = currentFb.metadata?.lastSignInTimestamp ?: System.currentTimeMillis()
+            )
+        }
+
+        mergedByKey.values.sortedByDescending { it.lastLoginAtMillis }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _pendingResetEmailLaunch = MutableStateFlow<AdminResetEmailLaunch?>(null)
+    val pendingResetEmailLaunch: StateFlow<AdminResetEmailLaunch?> = _pendingResetEmailLaunch.asStateFlow()
 
     private val _cloudDailyDrops = MutableStateFlow<List<CloudDailyDrop>>(emptyList())
     val cloudDailyDrops: StateFlow<List<CloudDailyDrop>> = _cloudDailyDrops.asStateFlow()
@@ -207,6 +321,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 .collect { tickets ->
                     _cloudTickets.value = tickets
+                    localRepo.syncCloudTicketsToLocal(tickets)
                 }
         }
 
@@ -651,29 +766,88 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Support Tickets ---
+    // --- Support Tickets (Full Lifecycle: Open -> In Progress -> Replied -> Confirmed / Stopped / Cancelled) ---
 
     fun replySupportTicket(ticketId: String, reply: String, status: TicketStatus) {
-        if (reply.isBlank()) {
-            _statusMessage.value = "Enter a reply message first."
-            return
-        }
-        viewModelScope.launch {
-            localRepo.replyToSupportTicket(ticketId, reply, status)
-            if (_isAdminVerified.value) {
-                cloudRepo.replyToTicket(ticketId, reply, status.name)
+        val cleanReply = reply.trim()
+        val effectiveReply = when {
+            cleanReply.isNotBlank() -> cleanReply
+            status == TicketStatus.IN_PROGRESS -> "Your ticket is currently In Progress. SigmaOG Admin is reviewing your issue."
+            status == TicketStatus.CONFIRMED -> "Confirmed & resolved by SigmaOG Admin."
+            status == TicketStatus.STOPPED -> "Ticket processing paused/stopped by SigmaOG Admin."
+            status == TicketStatus.CANCELLED -> "Ticket cancelled by SigmaOG Admin."
+            else -> {
+                _statusMessage.value = "Enter a reply message first."
+                return
             }
-            _statusMessage.value = "Reply sent to user support panel!"
+        }
+        recordAdminActivity()
+        viewModelScope.launch {
+            localRepo.replyToSupportTicket(ticketId, effectiveReply, status)
+            if (_isAdminVerified.value) {
+                cloudRepo.replyToTicket(ticketId, effectiveReply, status.name)
+            }
+            _statusMessage.value = "Ticket updated to '${status.label}' & synced to user!"
         }
     }
 
     fun deleteSupportTicket(ticketId: String) {
+        recordAdminActivity()
         viewModelScope.launch {
             localRepo.deleteSupportTicket(ticketId)
             if (_isAdminVerified.value) {
                 cloudRepo.deleteTicket(ticketId)
             }
             _statusMessage.value = "Support ticket deleted."
+        }
+    }
+
+    // --- Admin User Directory & Secure Password Reset Link (Zero Plaintext Passwords) ---
+
+    fun clearPendingResetEmailLaunch() {
+        _pendingResetEmailLaunch.value = null
+    }
+
+    fun copyTextToClipboard(label: String, text: String) {
+        val clipboard = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+        _statusMessage.value = "$label copied!"
+    }
+
+    fun sendPasswordResetLinkToUser(email: String, displayName: String) {
+        val cleanEmail = email.trim().lowercase()
+        if (!SecurityUtils.isValidEmail(cleanEmail)) {
+            _statusMessage.value = "This user does not have a valid email address."
+            return
+        }
+        recordAdminActivity()
+        viewModelScope.launch {
+            // 1. Trigger official Firebase Auth password reset email if account exists in Firebase Auth
+            val firebaseSent = runCatching {
+                FirebaseAuth.getInstance().sendPasswordResetEmail(cleanEmail).await()
+                true
+            }.getOrDefault(false)
+
+            // 2. Issue a cryptographically random 1-time reset code (24h TTL, stored ONLY as SHA-256 hash)
+            val resetCode = preferences.issueLocalPasswordResetToken(cleanEmail)
+            val encodedEmail = URLEncoder.encode(cleanEmail, "UTF-8")
+            val deepLink = "sigmaog://reset-password?email=$encodedEmail&token=$resetCode"
+
+            val clipboard = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("SigmaOG Password Reset Link", deepLink))
+
+            _pendingResetEmailLaunch.value = AdminResetEmailLaunch(
+                email = cleanEmail,
+                displayName = displayName.ifBlank { cleanEmail.substringBefore("@") },
+                resetCode = resetCode,
+                resetDeepLink = deepLink,
+                firebaseResetTriggered = firebaseSent
+            )
+            _statusMessage.value = if (firebaseSent) {
+                "Password reset link sent via Firebase & ready to email to $cleanEmail!"
+            } else {
+                "One-time reset link generated & copied for $cleanEmail!"
+            }
         }
     }
 

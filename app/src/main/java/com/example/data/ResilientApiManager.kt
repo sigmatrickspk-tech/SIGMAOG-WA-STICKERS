@@ -60,6 +60,7 @@ object ResilientApiManager {
         ApiProviderStatus("memegen_templates", "Memegen Sticker Templates", ApiDomain.MEME_FEED),
         ApiProviderStatus("reddit_direct_json", "Reddit Public JSON Direct", ApiDomain.MEME_FEED),
         ApiProviderStatus("cute_animals_anime", "Nekos & Cute Pets API", ApiDomain.MEME_FEED),
+        ApiProviderStatus("dog_ceo_pets", "Cute Dogs Live API", ApiDomain.MEME_FEED),
         ApiProviderStatus("animated_gif_store", "Animated Reaction GIF Store", ApiDomain.MEME_FEED),
         ApiProviderStatus("real_meme_audio_cdn", "Original Meme Audio CDN", ApiDomain.MEME_FEED),
         ApiProviderStatus("curated_cdn_backup", "SigmaOG Curated Meme CDN", ApiDomain.MEME_FEED),

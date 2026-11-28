@@ -143,8 +143,9 @@ object WhatsAppExporter {
 
     /**
      * Prepares the official WhatsApp startActivityForResult Intent for the foreground Activity.
-     * When both WhatsApp and WhatsApp Business are installed, leaves targetPackage null so Android
-     * presents a clean picker while preserving getCallingPackage() for WhatsApp's security check.
+     * When both WhatsApp and WhatsApp Business are installed (or on devices with dual/cloned WhatsApp
+     * where package queries may be restricted), leaves targetPackage null so Android dispatches directly
+     * to any installed WhatsApp sticker importer without ever falling back to photo-sharing.
      */
     fun preparePackExport(context: Context, pack: PackWithStickers): WhatsAppPreparedExport {
         val validStickers = pack.publishedStickers
@@ -153,10 +154,6 @@ object WhatsAppExporter {
         }
 
         val packages = findInstalledWhatsAppPackages(context)
-        if (packages.isEmpty()) {
-            return WhatsAppPreparedExport.WhatsAppNotInstalled
-        }
-
         val targetPkg = if (packages.size == 1) packages.first() else null
         val intent = buildAddToWhatsAppIntent(pack, targetPkg)
         return WhatsAppPreparedExport.Ready(intent = intent, targetPackage = targetPkg)
@@ -167,7 +164,7 @@ object WhatsAppExporter {
             is WhatsAppPreparedExport.NeedMoreStickers ->
                 WhatsAppExportResult.NeedMoreStickers(prepared.currentCount)
             is WhatsAppPreparedExport.WhatsAppNotInstalled ->
-                WhatsAppExportResult.WhatsAppNotInstalled(fallbackShared = sharePackPreviewFallback(context, pack))
+                WhatsAppExportResult.WhatsAppNotInstalled(fallbackShared = false)
             is WhatsAppPreparedExport.Ready -> {
                 try {
                     val launchIntent = Intent(prepared.intent)
@@ -177,7 +174,7 @@ object WhatsAppExporter {
                     context.startActivity(launchIntent)
                     WhatsAppExportResult.Launched(prepared.targetPackage ?: WHATSAPP_CONSUMER)
                 } catch (e: ActivityNotFoundException) {
-                    WhatsAppExportResult.WhatsAppNotInstalled(fallbackShared = sharePackPreviewFallback(context, pack))
+                    WhatsAppExportResult.WhatsAppNotInstalled(fallbackShared = false)
                 } catch (e: Exception) {
                     WhatsAppExportResult.Failed(e.localizedMessage ?: "Could not open WhatsApp.")
                 }

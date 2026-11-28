@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -24,7 +28,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.HelpOutline
@@ -54,19 +60,30 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.data.SupportTicketEntity
 import com.example.data.TicketStatus
+import com.example.ui.auth.DirectSupportContactCard
+import com.example.ui.components.TicketScreenshotPreview
+import com.example.ui.components.TicketStatusProgressBar
+import com.example.ui.components.ticketStatusColor
 import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CyberGold
+import com.example.ui.theme.DangerRed
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.ElevatedCarbon
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.OutlineCarbon
 import com.example.ui.theme.WhatsAppEmerald
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private data class FaqItem(
     val question: String,
@@ -79,50 +96,59 @@ private val faqList = listOf(
         answer = "Tap 'Add to WhatsApp' on any pack card or inside Pack Details. SigmaOG automatically prepares WhatsApp-compliant 512x512 WebP stickers and launches WhatsApp's native importer. Note: custom packs need at least 3 stickers to import into WhatsApp."
     ),
     FaqItem(
-        question = "How do Voiced & Animated Desi Vinglish stickers work?",
-        answer = "Tap any sticker to open the Interactive Chat Preview. Each tap triggers spring animations and plays the Vinglish voice drop (or your own custom recorded mic clip!). You can also share voiced stickers + audio clips directly via the Share button."
+        question = "How do Live Internet Stickers auto-pack work?",
+        answer = "Fresh memes and stickers from multiple live feeds appear at the top of Discover. As newer stickers arrive, older ones automatically move below into permanent 12-sticker WhatsApp packs so you never lose older stickers!"
+    ),
+    FaqItem(
+        question = "How do I track my Support Ticket status?",
+        answer = "Submit a ticket below with your subject, description, and optional screenshot. You can track live status progress (Open → In Progress → Admin Replied → Confirmed / Stopped / Cancelled) and read Admin's reply directly on this screen."
     ),
     FaqItem(
         question = "How can I create custom stickers from my own photos or AI?",
-        answer = "Open the AI Studio tab. Choose 'AI Generator' to generate brand-new stickers with Gemini AI and Vinglish caption ideas, or switch to 'Photo to Sticker' to pick any gallery image securely with zero storage permissions, add die-cut frames, meme captions, and record your voice."
+        answer = "Open the AI Studio tab. Choose 'Avatar Maker' or 'Photo to Sticker' to pick any gallery image securely with zero storage permissions, add die-cut frames, meme captions, and record your voice."
     ),
     FaqItem(
-        question = "Do downloaded sticker packs work offline?",
-        answer = "Yes! Tap 'Offline' on any pack to save all 512x512 WebP stickers and tray icons directly to local storage. All saved packs appear in the 'My Packs -> Offline' vault and work without internet."
-    ),
-    FaqItem(
-        question = "How does Automatic Trend Discovery work?",
-        answer = "In the Trends tab, toggle 'Background Auto-Discovery' ON. SigmaOG uses battery-friendly Android WorkManager every 6 hours (or instant manual Scan) to discover viral Indian, Pakistani, and global social media meme packs automatically."
-    ),
-    FaqItem(
-        question = "Is my privacy & data secure in SigmaOG WA Stickers?",
-        answer = "Yes. Photo picking uses the zero-permission Android Photo Picker, all AI calls use Firebase App Check without exposed API keys, banner links are strictly HTTPS-validated, and your offline stickers stay private on your device."
+        question = "Do I stay signed in when I reopen the app?",
+        answer = "Yes! Once signed in with Google or Email, your session stays active across app restarts. You only need to sign in again if you sign out manually or install a fresh APK update."
     )
 )
 
 private val supportCategories = listOf(
     "WhatsApp Export",
-    "Voiced Stickers",
+    "Bug Report",
+    "Sticker Request",
+    "Account & Login",
     "AI Studio",
-    "Offline Packs",
-    "Bug Report"
+    "Other"
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HelpSupportScreen(
     tickets: List<SupportTicketEntity>,
-    onSubmitTicket: (userName: String, category: String, subject: String, message: String) -> Boolean,
+    onSubmitTicket: (userName: String, category: String, subject: String, message: String, screenshotUri: Uri?) -> Boolean,
     onOpenAdminPanel: () -> Unit,
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
 
-    var expandedIndex by rememberSaveable { mutableStateOf<Int?>(0) }
+    var expandedIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     var userName by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable { mutableStateOf(supportCategories.first()) }
     var subject by rememberSaveable { mutableStateOf("") }
     var message by rememberSaveable { mutableStateOf("") }
+    var selectedScreenshotUri by remember { mutableStateOf<Uri?>(null) }
+
+    // Zero-permission Android Photo Picker for issue screenshots
+    val screenshotPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            selectedScreenshotUri = uri
+        }
+    }
+
+    val dateFormatter = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
 
     Scaffold(
         containerColor = ObsidianBg,
@@ -130,7 +156,7 @@ fun HelpSupportScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "FAQ & Admin Support",
+                        text = "Support Tickets & FAQ",
                         style = MaterialTheme.typography.titleLarge,
                         color = Color.White
                     )
@@ -181,13 +207,338 @@ fun HelpSupportScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 720.dp),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 40.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 44.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                // 0. DIRECT WHATSAPP / PHONE (+923308158770) & TELEGRAM (@SIGMAXGEMINI) SUPPORT
+                item(key = "direct_support_contacts") {
+                    DirectSupportContactCard(
+                        prefillMessage = "Assalamualaikum SigmaOG Support, I need assistance with SigmaOG WA Stickers."
+                    )
+                }
+
+                // 1. SUBMIT A SUPPORT TICKET CARD (TOP PRIORITY)
+                item(key = "support_form") {
+                    Card(
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = CarbonSurface),
+                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.45f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SupportAgent,
+                                    contentDescription = null,
+                                    tint = ElectricCyan,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Open a Support Ticket",
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "Attach a screenshot, describe your issue & track live admin replies",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = userName,
+                                onValueChange = { userName = it },
+                                label = { Text("Your Name (auto-filled if empty)") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("support_name_input"),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(supportCategories) { cat ->
+                                    FilterChip(
+                                        selected = selectedCategory == cat,
+                                        onClick = { selectedCategory = cat },
+                                        label = { Text(cat) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = ElectricCyan,
+                                            selectedLabelColor = Color(0xFF031F24)
+                                        )
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = subject,
+                                onValueChange = { subject = it.take(120) },
+                                label = { Text("Subject *") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("support_subject_input"),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+
+                            OutlinedTextField(
+                                value = message,
+                                onValueChange = { message = it.take(1000) },
+                                label = { Text("Description * (explain your issue or request)") },
+                                minLines = 3,
+                                maxLines = 6,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("support_message_input"),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+
+                            // Optional Screenshot / Issue Photo Attachment (Zero-Permission Photo Picker)
+                            if (selectedScreenshotUri != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = ElevatedCarbon,
+                                    border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.5f))
+                                ) {
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        AsyncImage(
+                                            model = selectedScreenshotUri,
+                                            contentDescription = "Selected issue screenshot",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(150.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                        )
+                                        Surface(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(8.dp),
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Color.Black.copy(alpha = 0.72f)
+                                        ) {
+                                            IconButton(
+                                                onClick = { selectedScreenshotUri = null },
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .testTag("support_remove_screenshot_btn")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Close,
+                                                    contentDescription = "Remove screenshot",
+                                                    tint = DangerRed,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(8.dp),
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = WhatsAppEmerald.copy(alpha = 0.9f)
+                                        ) {
+                                            Text(
+                                                text = "Screenshot Attached ✓",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = Color(0xFF04210F),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    screenshotPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp)
+                                    .testTag("support_attach_screenshot_btn"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.65f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan)
+                            ) {
+                                Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (selectedScreenshotUri == null) {
+                                        "Attach Issue Screenshot / Picture (Optional)"
+                                    } else {
+                                        "Change Attached Picture"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    val sent = onSubmitTicket(
+                                        userName,
+                                        selectedCategory,
+                                        subject,
+                                        message,
+                                        selectedScreenshotUri
+                                    )
+                                    if (sent) {
+                                        subject = ""
+                                        message = ""
+                                        selectedScreenshotUri = null
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("submit_support_ticket_btn"),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = WhatsAppEmerald,
+                                    contentColor = Color(0xFF04210F)
+                                )
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Submit Support Ticket", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                            }
+                        }
+                    }
+                }
+
+                // 2. USER'S SUPPORT TICKETS & LIVE STATUS / ADMIN REPLIES
+                item(key = "tickets_heading") {
+                    Text(
+                        text = "Your Support Tickets (${tickets.size})",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White
+                    )
+                }
+
+                if (tickets.isEmpty()) {
+                    item(key = "empty_user_tickets") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = CarbonSurface,
+                            border = BorderStroke(1.dp, OutlineCarbon)
+                        ) {
+                            Text(
+                                text = "You haven't submitted any support tickets yet. When you submit one above, its live progress (Open → In Progress → Admin Replied → Confirmed / Stopped / Cancelled) and Admin's reply will appear right here.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                } else {
+                    items(tickets, key = { it.id }) { ticket ->
+                        val status = remember(ticket.status) { TicketStatus.fromString(ticket.status) }
+                        val statusColor = ticketStatusColor(status)
+                        val updatedLabel = remember(ticket.updatedAt) {
+                            dateFormatter.format(Date(if (ticket.updatedAt > 0L) ticket.updatedAt else ticket.createdAt))
+                        }
+
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = CarbonSurface),
+                            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f)),
+                            modifier = Modifier.testTag("user_ticket_card_${ticket.id}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = ticket.subject,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = statusColor.copy(alpha = 0.18f)
+                                    ) {
+                                        Text(
+                                            text = status.label.uppercase(),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = statusColor,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = "${ticket.category} • Updated $updatedLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                // Live 4-step progress tracker (Open -> In Progress -> Replied -> Confirmed/Stopped/Cancelled)
+                                TicketStatusProgressBar(status = status)
+
+                                Text(
+                                    text = ticket.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White
+                                )
+
+                                TicketScreenshotPreview(
+                                    attachmentPath = ticket.attachmentPath,
+                                    attachmentBase64 = ticket.attachmentBase64
+                                )
+
+                                if (ticket.adminReply.isNotBlank()) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 2.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = ElevatedCarbon,
+                                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.55f))
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "SigmaOG Admin Reply (${status.label}):",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = statusColor
+                                            )
+                                            Text(
+                                                text = ticket.adminReply,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. FREQUENTLY ASKED QUESTIONS
                 item(key = "faq_header") {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(top = 6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.HelpOutline,
@@ -243,203 +594,6 @@ fun HelpSupportScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 8.dp)
                                 )
-                            }
-                        }
-                    }
-                }
-
-                // Contact Admin Support Form
-                item(key = "support_form") {
-                    Card(
-                        shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = CarbonSurface),
-                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.4f))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SupportAgent,
-                                    contentDescription = null,
-                                    tint = ElectricCyan,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = "Contact Admin Support",
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = Color.White
-                                    )
-                                    Text(
-                                        text = "Request a meme pack, report a bug, or ask for help",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-
-                            OutlinedTextField(
-                                value = userName,
-                                onValueChange = { userName = it },
-                                label = { Text("Your Name (optional)") },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("support_name_input"),
-                                shape = RoundedCornerShape(12.dp)
-                            )
-
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(supportCategories) { cat ->
-                                    FilterChip(
-                                        selected = selectedCategory == cat,
-                                        onClick = { selectedCategory = cat },
-                                        label = { Text(cat) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = ElectricCyan,
-                                            selectedLabelColor = Color(0xFF031F24)
-                                        )
-                                    )
-                                }
-                            }
-
-                            OutlinedTextField(
-                                value = subject,
-                                onValueChange = { subject = it },
-                                label = { Text("Subject") },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("support_subject_input"),
-                                shape = RoundedCornerShape(12.dp)
-                            )
-
-                            OutlinedTextField(
-                                value = message,
-                                onValueChange = { message = it },
-                                label = { Text("Describe your issue or sticker request...") },
-                                minLines = 3,
-                                maxLines = 5,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("support_message_input"),
-                                shape = RoundedCornerShape(12.dp)
-                            )
-
-                            Button(
-                                onClick = {
-                                    val sent = onSubmitTicket(userName, selectedCategory, subject, message)
-                                    if (sent) {
-                                        subject = ""
-                                        message = ""
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("submit_support_ticket_btn"),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = WhatsAppEmerald,
-                                    contentColor = Color(0xFF04210F)
-                                )
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Send to Admin Support", style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-                    }
-                }
-
-                // Submitted Support Tickets & Admin Replies
-                if (tickets.isNotEmpty()) {
-                    item(key = "tickets_heading") {
-                        Text(
-                            text = "Your Support Tickets (${tickets.size})",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = Color.White
-                        )
-                    }
-
-                    items(tickets, key = { it.id }) { ticket ->
-                        val status = remember(ticket.status) { TicketStatus.fromString(ticket.status) }
-                        val statusColor = when (status) {
-                            TicketStatus.OPEN -> CyberGold
-                            TicketStatus.REPLIED -> ElectricCyan
-                            TicketStatus.RESOLVED -> WhatsAppEmerald
-                        }
-
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = CarbonSurface),
-                            border = BorderStroke(1.dp, OutlineCarbon)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = ticket.subject,
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = Color.White,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = statusColor.copy(alpha = 0.16f)
-                                    ) {
-                                        Text(
-                                            text = status.label,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = statusColor,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = "${ticket.category} • ${ticket.userName}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = ticket.message,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White
-                                )
-                                if (ticket.adminReply.isNotBlank()) {
-                                    Surface(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 4.dp),
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = ElevatedCarbon,
-                                        border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.45f))
-                                    ) {
-                                        Column(modifier = Modifier.padding(10.dp)) {
-                                            Text(
-                                                text = "Admin Support Reply:",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = WhatsAppEmerald
-                                            )
-                                            Text(
-                                                text = ticket.adminReply,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = Color.White
-                                            )
-                                        }
-                                    }
-                                }
                             }
                         }
                     }
