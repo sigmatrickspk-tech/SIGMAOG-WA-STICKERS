@@ -70,10 +70,12 @@ fun PackDetailScreen(
     packWithStickers: PackWithStickers,
     downloadProgress: Float?,
     playingStickerId: String?,
+    favoriteStickerIds: Set<String>,
     onBack: () -> Unit,
     onAddToWhatsApp: () -> Unit,
     onDownloadOffline: () -> Unit,
     onStickerTap: (StickerEntity) -> Unit,
+    onToggleFavorite: (StickerEntity, String) -> Unit,
     onDeleteSticker: (StickerEntity) -> Unit,
     onAddMoreInStudio: () -> Unit
 ) {
@@ -251,13 +253,15 @@ fun PackDetailScreen(
                         StickerThumbnailTile(
                             sticker = sticker,
                             isPlayingVoice = playingStickerId == sticker.id,
-                            onClick = { onStickerTap(sticker) }
+                            onClick = { onStickerTap(sticker) },
+                            isFavorited = sticker.id in favoriteStickerIds,
+                            onToggleFavorite = { onToggleFavorite(sticker, pack.category) }
                         )
                         if (pack.isUserCreated) {
                             IconButton(
                                 onClick = { onDeleteSticker(sticker) },
                                 modifier = Modifier
-                                    .align(Alignment.TopEnd)
+                                    .align(Alignment.TopStart)
                                     .size(30.dp)
                             ) {
                                 Icon(

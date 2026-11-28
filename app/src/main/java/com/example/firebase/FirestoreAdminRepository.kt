@@ -25,6 +25,7 @@ class FirestoreAdminRepository(context: Context) {
         private const val COL_PACKS = "sticker_packs"
         private const val COL_BANNERS = "ad_banners"
         private const val COL_TICKETS = "support_tickets"
+        private const val COL_FAVORITES = "favorites"
         private const val COL_ADMINS = "admins"
     }
 
@@ -58,6 +59,11 @@ class FirestoreAdminRepository(context: Context) {
     // --- Real-Time Streams ---
 
     fun observeStickerPacks(isAdminMode: Boolean): Flow<List<CloudStickerPack>> = callbackFlow {
+        if (auth.currentUser == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
         val base = db.collection(COL_PACKS)
         val query = if (isAdminMode && isCurrentUserBootstrapAdmin()) {
             base.orderBy("createdAt", Query.Direction.DESCENDING)
@@ -78,6 +84,11 @@ class FirestoreAdminRepository(context: Context) {
     }
 
     fun observeAdBanners(isAdminMode: Boolean): Flow<List<CloudAdBanner>> = callbackFlow {
+        if (auth.currentUser == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
         val base = db.collection(COL_BANNERS)
         val query = if (isAdminMode && isCurrentUserBootstrapAdmin()) {
             base
@@ -120,6 +131,70 @@ class FirestoreAdminRepository(context: Context) {
             trySend(items)
         }
         awaitClose { registration.remove() }
+    }
+
+    fun observeFavoriteStickerIds(): Flow<Set<String>> = callbackFlow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            trySend(emptySet())
+            close()
+            return@callbackFlow
+        }
+        val registration = db.collection(COL_FAVORITES)
+            .whereEqualTo("userId", uid)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val ids = snapshot?.documents?.mapNotNull { doc ->
+                    doc.toObject(CloudFavoriteSticker::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?.stickerId
+                        ?.takeIf { it.isNotBlank() }
+                }?.toSet().orEmpty()
+                trySend(ids)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    suspend fun toggleFavoriteSticker(
+        stickerId: String,
+        packId: String,
+        captionTop: String,
+        category: String,
+        currentlyFavorited: Boolean
+    ): Result<Boolean> = runCatching {
+        val uid = requireUserId()
+        val safeStickerId = stickerId.trim().take(100)
+        val safePackId = packId.trim().take(100)
+        val favDocId = sanitizeDocId("${uid}_${safeStickerId}")
+        val path = "$COL_FAVORITES/$favDocId"
+        try {
+            val docRef = db.collection(COL_FAVORITES).document(favDocId)
+            if (currentlyFavorited) {
+                docRef.delete().await()
+                false
+            } else {
+                val payload = mapOf(
+                    "userId" to uid,
+                    "stickerId" to safeStickerId,
+                    "packId" to safePackId,
+                    "captionTop" to captionTop.trim().take(120),
+                    "category" to category.trim().ifBlank { "Memes" }.take(50),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+                true
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(
+                e,
+                if (currentlyFavorited) OperationType.DELETE else OperationType.CREATE,
+                path
+            )
+        }
     }
 
     // --- Admin Pack CRUD ---

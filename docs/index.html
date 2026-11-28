@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SigmaOG WA Stickers — Real Memes, Real SFX &amp; 1-Click WhatsApp Packs</title>
+  <meta name="description" content="Download SigmaOG WA Stickers for Android. Photorealistic Desi &amp; global meme packs, real meme sound effects, live internet memes, AI Sticker Studio, and 1-click WhatsApp export." />
+  <meta name="theme-color" content="#0A0E12" />
+  <link rel="icon" type="image/jpeg" href="assets/ic_sigmaog_icon_art_1795769901077.jpg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="ambient-glow ambient-glow-left" aria-hidden="true"></div>
+  <div class="ambient-glow ambient-glow-right" aria-hidden="true"></div>
+
+  <!-- Top Navigation -->
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand" aria-label="SigmaOG WA Stickers Home">
+        <img
+          src="assets/ic_sigmaog_icon_art_1795769901077.jpg"
+          data-fallback="../app/src/main/res/drawable/ic_sigmaog_icon_art_1795769901077.jpg"
+          alt="SigmaOG WA Stickers App Icon"
+          class="brand-icon js-asset-img"
+        />
+        <div class="brand-text">
+          <span class="brand-title">SigmaOG</span>
+          <span class="brand-sub">WA Stickers</span>
+        </div>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary Navigation">
+        <a href="#stickers">Stickers</a>
+        <a href="#live-memes">Live Memes</a>
+        <a href="#features">Features</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+
+      <a id="headerDownloadBtn" href="#download" class="btn btn-primary btn-sm">
+        <span>Download APK</span>
+      </a>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Auto-Sliding Carousel Banner -->
+    <section class="container carousel-section" aria-label="Featured announcements">
+      <div class="carousel-card" id="promoCarousel">
+        <div class="carousel-content">
+          <span class="carousel-badge" id="carouselBadge">LIVE RELEASE</span>
+          <h2 class="carousel-title" id="carouselTitle">SigmaOG WA Stickers v1.0 for Android</h2>
+          <p class="carousel-subtitle" id="carouselSubtitle">Real meme packs, real WAV sound effects, AI Sticker Studio &amp; 1-click WhatsApp export.</p>
+        </div>
+        <div class="carousel-actions">
+          <a id="carouselCta" href="#download" class="btn btn-gold btn-sm">Get APK</a>
+          <div class="carousel-dots" id="carouselDots" role="tablist" aria-label="Banner slides"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Hero Section -->
+    <section class="container hero-section">
+      <div class="hero-copy">
+        <div class="hero-pill">
+          <span class="pulse-dot"></span>
+          <span>Android App &amp; Interactive Sticker Preview</span>
+        </div>
+        <h1>Desi &amp; Viral Memes With <span class="gradient-text">Real Audio SFX</span> For WhatsApp</h1>
+        <p class="hero-desc">
+          Build, preview, and export animated WhatsApp sticker packs in one tap. Packed with photorealistic meme stickers, live internet memes, Gemini AI Sticker Studio, and offline caching.
+        </p>
+
+        <div class="hero-cta-row">
+          <a id="heroDownloadBtn" href="#download" class="btn btn-primary btn-lg">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+              <path d="M5 20h14v-2H5v2zm7-18v12.17l3.59-3.58L17 12l-5 5-5-5 1.41-1.41L11 14.17V2h1z"/>
+            </svg>
+            <span>Download Android APK</span>
+          </a>
+          <a href="#stickers" class="btn btn-outline btn-lg">Explore Stickers</a>
+        </div>
+
+        <div class="hero-stats">
+          <div class="stat-item">
+            <strong>8+</strong>
+            <span>Real Meme SFX</span>
+          </div>
+          <div class="stat-item">
+            <strong>1-Click</strong>
+            <span>WhatsApp Export</span>
+          </div>
+          <div class="stat-item">
+            <strong>AI Studio</strong>
+            <span>Custom Cutouts</span>
+          </div>
+          <div class="stat-item">
+            <strong>Offline</strong>
+            <span>Saved Packs</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-visual">
+        <div
+          class="hero-banner-frame hero-preview-trigger"
+          id="heroPreviewFrame"
+          role="button"
+          tabindex="0"
+          aria-label="Preview top featured Sigma Boss sticker with Vine Boom SFX"
+        >
+          <img
+            src="assets/img_hero_banner_1795769905108.jpg"
+            data-fallback="../app/src/main/res/drawable/img_hero_banner_1795769905108.jpg"
+            alt="SigmaOG WA Stickers Showcase Banner"
+            class="hero-banner-img js-asset-img"
+          />
+          <button
+            type="button"
+            id="heroTopStickerPreviewBtn"
+            class="hero-floating-chip chip-top chip-interactive"
+            aria-label="Preview Sigma Boss Drop sticker"
+          >
+            <img
+              src="assets/meme_smug_sigma_1795778957265.jpg"
+              data-fallback="../app/src/main/res/drawable/meme_smug_sigma_1795778957265.jpg"
+              alt="Sigma Boss Sticker"
+              class="floating-avatar js-asset-img"
+            />
+            <div class="chip-copy">
+              <strong>Sigma Boss Drop</strong>
+              <span>Vine Boom SFX • Tap to Preview</span>
+            </div>
+            <span class="chip-play-pill" aria-hidden="true">&#9654;</span>
+          </button>
+          <div class="hero-floating-chip chip-bottom">
+            <span class="emerald-badge">100% READY</span>
+            <span>Tap preview above or browse full packs below</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Sticker Explorer -->
+    <section id="stickers" class="container explorer-section">
+      <div class="section-header">
+        <div>
+          <span class="section-kicker">INTERACTIVE PREVIEW</span>
+          <h2>Browse &amp; Test Meme Stickers</h2>
+          <p>Tap any sticker to open the full-size preview, play real meme audio SFX, or test the Sigma Face download progress bar.</p>
+        </div>
+      </div>
+
+      <!-- Top Search Bar -->
+      <div class="search-bar-wrap">
+        <svg class="search-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"></circle>
+          <path d="M21 21l-4.35-4.35"></path>
+        </svg>
+        <input
+          type="search"
+          id="stickerSearchInput"
+          class="search-input"
+          placeholder="Search sticker packs, captions, or meme keywords (e.g. Sigma, Chai, Moye, Cricket)..."
+          aria-label="Search sticker packs and captions"
+        />
+        <button type="button" id="clearSearchBtn" class="clear-search-btn hidden" aria-label="Clear search">&times;</button>
+      </div>
+
+      <!-- Recently Used Strip -->
+      <div id="recentlyUsedSection" class="recently-used-wrap hidden">
+        <div class="sub-header-row">
+          <h3>Recently Used</h3>
+          <span class="count-pill" id="recentCountPill">0 / 5</span>
+        </div>
+        <div id="recentlyUsedRow" class="recently-used-row"></div>
+      </div>
+
+      <!-- Horizontal Scrolling Category Chips -->
+      <div class="chip-bar" id="categoryChipBar" role="tablist" aria-label="Filter stickers by category">
+        <button type="button" class="filter-chip active" data-filter="all">All</button>
+        <button type="button" class="filter-chip" data-filter="trending">Trending</button>
+        <button type="button" class="filter-chip" data-filter="animated">Animated</button>
+        <button type="button" class="filter-chip" data-filter="memes">Memes</button>
+        <button type="button" class="filter-chip" data-filter="voiced">Voiced SFX</button>
+        <button type="button" class="filter-chip" data-filter="favorites">Favorites (<span id="favCountLabel">0</span>)</button>
+      </div>
+
+      <!-- Sticker Grid -->
+      <div id="stickerGrid" class="sticker-grid"></div>
+      <div id="emptyStateBox" class="empty-state hidden">
+        <h3>No matching stickers found</h3>
+        <p>Try a different keyword or switch back to the All category.</p>
+        <button type="button" id="resetFiltersBtn" class="btn btn-outline btn-sm">Reset Filters</button>
+      </div>
+    </section>
+
+    <!-- Live Real Internet Memes -->
+    <section id="live-memes" class="container live-memes-section">
+      <div class="section-header row-between">
+        <div>
+          <span class="section-kicker">LIVE WEB FEED</span>
+          <h2>Live Real Internet Memes</h2>
+          <p>Fresh trending memes pulled live right into the website and Android app.</p>
+        </div>
+        <button type="button" id="refreshLiveMemesBtn" class="btn btn-outline btn-sm">Refresh Live Feed</button>
+      </div>
+      <div id="liveMemesGrid" class="live-memes-grid">
+        <div class="loading-placeholder">Loading live internet memes...</div>
+      </div>
+    </section>
+
+    <!-- Features Section -->
+    <section id="features" class="container features-section">
+      <div class="section-header">
+        <div>
+          <span class="section-kicker">INSIDE THE ANDROID APP</span>
+          <h2>Everything Built Into SigmaOG WA Stickers</h2>
+        </div>
+      </div>
+
+      <div class="features-grid">
+        <article class="feature-card">
+          <div class="feature-icon icon-emerald">&#128266;</div>
+          <h3>Real Meme SFX &amp; Custom Audio</h3>
+          <p>Play Vine Boom, Airhorn, Bruh, Sad Moye, Rimshot, and more—or record and import your own custom audio clips.</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-icon icon-gold">&#10024;</div>
+          <h3>AI Sticker Studio</h3>
+          <p>Generate custom sticker art or remix your gallery photos with shape cutouts, bold Vinglish captions, and live animations.</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-icon icon-cyan">&#128242;</div>
+          <h3>1-Click WhatsApp Export</h3>
+          <p>Save sticker packs for offline use with the animated Sigma Face progress bar and export straight into WhatsApp.</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-icon icon-magenta">&#128274;</div>
+          <h3>Flexible Sign-In &amp; Secured Admin</h3>
+          <p>Sign in with Google or Email &amp; Password + quick CAPTCHA (no OTP), plus a PIN-locked Admin Panel with auto Session Out.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Download APK Section -->
+    <section id="download" class="container download-section">
+      <div class="download-card">
+        <div class="download-left">
+          <img
+            src="assets/ic_sigmaog_icon_art_1795769901077.jpg"
+            data-fallback="../app/src/main/res/drawable/ic_sigmaog_icon_art_1795769901077.jpg"
+            alt="SigmaOG WA Stickers"
+            class="download-app-icon js-asset-img"
+          />
+          <div>
+            <span class="section-kicker">DIRECT ANDROID INSTALL</span>
+            <h2>Install SigmaOG WA Stickers on Your Phone</h2>
+            <p id="downloadHelperText">
+              Download the latest compiled Android APK directly from GitHub Releases and install it in seconds.
+            </p>
+          </div>
+        </div>
+        <div class="download-right">
+          <a id="mainApkDownloadBtn" href="#" class="btn btn-primary btn-lg" target="_blank" rel="noopener noreferrer">
+            Download SigmaOG-WA-Stickers.apk
+          </a>
+          <span class="download-note" id="apkLinkCaption">Auto-linked to latest GitHub Release build</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ Section -->
+    <section id="faq" class="container faq-section">
+      <div class="section-header">
+        <div>
+          <span class="section-kicker">HELP &amp; FAQ</span>
+          <h2>Frequently Asked Questions</h2>
+        </div>
+      </div>
+
+      <div class="faq-list">
+        <details class="faq-item" open>
+          <summary>How do I add sticker packs to WhatsApp?</summary>
+          <p>Install the Android APK, open any sticker pack (or tap a sticker to preview), and press <strong>Add to WhatsApp</strong>. The pack exports in one tap once offline files are ready.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Can I sign in without Google or OTP?</summary>
+          <p>Yes! On the app login screen, choose either <strong>Sign in with Google</strong> (for full cloud sync) or <strong>Email &amp; Password</strong> with a quick visual math CAPTCHA—no OTP required.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Do stickers work offline after saving?</summary>
+          <p>Yes. Tap <strong>Save Offline</strong> inside any sticker preview or pack screen. Watch the Sigma Face indicator reach 100% and your pack stays cached on-device for instant use anytime.</p>
+        </details>
+        <details class="faq-item">
+          <summary>How is the Admin Panel protected?</summary>
+          <p>The Admin Panel is locked behind a salted PBKDF2-hashed PIN with brute-force cooldown and automatically triggers Session Out whenever the app is closed, backgrounded, or idle.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <strong>SigmaOG WA Stickers</strong>
+        <span>Real Memes • Real SFX Audio • 1-Click WhatsApp Packs</span>
+      </div>
+      <div class="footer-links">
+        <a href="#stickers">Stickers</a>
+        <a href="#live-memes">Live Memes</a>
+        <a href="#download">Download APK</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Full-Size Interactive Sticker Preview Modal -->
+  <div id="stickerModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalStickerTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3 id="modalStickerTitle">Sticker Preview</h3>
+          <span id="modalPackName" class="modal-pack-sub">Pack Name</span>
+        </div>
+        <div class="modal-header-actions">
+          <button type="button" id="modalFavBtn" class="icon-circle-btn" aria-label="Toggle favorite">&#9825;</button>
+          <button type="button" id="modalCloseBtn" class="icon-circle-btn" aria-label="Close preview">&times;</button>
+        </div>
+      </div>
+
+      <div id="modalPreviewPane">
+        <div class="modal-stage">
+          <div class="modal-sticker-frame" id="modalStickerFrame">
+            <img id="modalStickerImg" src="" alt="Full-size sticker preview" />
+            <div class="sticker-caption-top" id="modalCaptionTop"></div>
+            <div class="sticker-caption-bottom" id="modalCaptionBottom"></div>
+          </div>
+        </div>
+
+        <div class="modal-meta-pills">
+          <span class="meta-pill pill-cyan" id="modalSfxBadge">Vine Boom SFX</span>
+          <span class="meta-pill pill-gold" id="modalAnimBadge">Glitch Shake</span>
+          <span class="meta-pill pill-emerald" id="modalCategoryBadge">Memes</span>
+        </div>
+
+        <!-- Sigma Face Download Status Bar -->
+        <div class="sigma-progress-box">
+          <div class="sigma-progress-header">
+            <span id="sigmaProgressLabel">Save Sticker Image (Offline Ready)</span>
+            <strong id="sigmaProgressPct">0%</strong>
+          </div>
+          <div class="sigma-progress-track" id="sigmaProgressTrack">
+            <div class="sigma-progress-fill" id="sigmaProgressFill"></div>
+            <div class="sigma-face-thumb" id="sigmaFaceThumb">
+              <img
+                src="assets/meme_smug_sigma_1795778957265.jpg"
+                data-fallback="../app/src/main/res/drawable/meme_smug_sigma_1795778957265.jpg"
+                alt="Sigma Face Progress"
+                class="js-asset-img"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-btn-row">
+          <button type="button" id="modalPlaySfxBtn" class="btn btn-gold">Play Real SFX</button>
+          <button type="button" id="modalSaveStickerBtn" class="btn btn-outline">Save Sticker</button>
+        </div>
+        <div class="modal-btn-row">
+          <button type="button" id="modalEditStickerBtn" class="btn btn-cyan-outline">Edit Sticker</button>
+          <button type="button" id="modalShareStickerBtn" class="btn btn-outline">Share</button>
+        </div>
+        <a id="modalGetAppBtn" href="#download" class="btn btn-primary btn-full">Add Full Pack to WhatsApp (Get App)</a>
+      </div>
+
+      <!-- Inline Basic Sticker Canvas Editor (Add Text & Resize Before Exporting) -->
+      <div id="modalEditorPane" class="editor-pane hidden">
+        <div class="editor-canvas-wrap">
+          <canvas id="stickerEditorCanvas" width="512" height="512" aria-label="Sticker editing canvas"></canvas>
+        </div>
+
+        <label class="editor-field">
+          <span>Resize Sticker (<strong id="editorScaleValue">100%</strong>)</span>
+          <input type="range" id="editorScaleSlider" min="55" max="145" value="100" />
+        </label>
+
+        <label class="editor-field">
+          <span>Add Custom Text</span>
+          <input type="text" id="editorTextInput" maxlength="42" placeholder="e.g. FULL SIGMA VIBES" class="editor-text-input" />
+        </label>
+
+        <div class="editor-controls-row">
+          <div class="editor-pos-group" id="editorPosGroup" role="group" aria-label="Text position">
+            <button type="button" class="editor-pos-btn" data-pos="top">Top</button>
+            <button type="button" class="editor-pos-btn" data-pos="center">Center</button>
+            <button type="button" class="editor-pos-btn active" data-pos="bottom">Bottom</button>
+          </div>
+          <div class="editor-color-group" id="editorColorGroup" role="group" aria-label="Text color">
+            <button type="button" class="color-dot active" data-color="#FFFFFF" style="background:#FFFFFF" aria-label="White"></button>
+            <button type="button" class="color-dot" data-color="#FFB300" style="background:#FFB300" aria-label="Gold"></button>
+            <button type="button" class="color-dot" data-color="#25D366" style="background:#25D366" aria-label="Emerald"></button>
+            <button type="button" class="color-dot" data-color="#FF3B8D" style="background:#FF3B8D" aria-label="Magenta"></button>
+            <button type="button" class="color-dot" data-color="#00E5FF" style="background:#00E5FF" aria-label="Cyan"></button>
+          </div>
+        </div>
+
+        <div class="modal-btn-row">
+          <button type="button" id="editorExportBtn" class="btn btn-primary">Export Edited</button>
+          <button type="button" id="editorShareBtn" class="btn btn-gold">Share Edited</button>
+        </div>
+        <button type="button" id="editorBackBtn" class="btn btn-outline btn-full">Back to Preview</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

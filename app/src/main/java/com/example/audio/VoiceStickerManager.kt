@@ -96,6 +96,10 @@ class VoiceStickerManager(private val context: Context) {
         }
     }
 
+    suspend fun prepareSoundEffectFile(effect: MemeSoundEffect): File? = withContext(Dispatchers.IO) {
+        runCatching { soundboard.ensureSoundEffectFile(effect) }.getOrNull()
+    }
+
     /**
      * Plays real audio for a sticker:
      * 1) If user recorded or imported a real MP3/WAV/M4A audio clip, plays that clip directly.
@@ -107,7 +111,8 @@ class VoiceStickerManager(private val context: Context) {
         stickerId: String,
         voiceText: String,
         voiceAudioPath: String = "",
-        soundEffectKey: String = ""
+        soundEffectKey: String = "",
+        preparedSfxFile: File? = null
     ) {
         stopPlayback()
 
@@ -128,11 +133,11 @@ class VoiceStickerManager(private val context: Context) {
 
         // Play real meme sound effect WAV first, then deliver Vinglish voice drop!
         if (soundEffectKey.isNotBlank()) {
-            val sfxFile = runCatching {
+            val sfxFile = preparedSfxFile ?: runCatching {
                 soundboard.ensureSoundEffectFile(MemeSoundEffect.fromKey(soundEffectKey))
             }.getOrNull()
 
-            if (sfxFile != null && sfxFile.exists()) {
+            if (sfxFile != null && sfxFile.exists() && sfxFile.length() > 0L) {
                 playAudioFile(
                     stickerId = stickerId,
                     audioFile = sfxFile,
@@ -152,14 +157,25 @@ class VoiceStickerManager(private val context: Context) {
         speakVinglishLine(stickerId, voiceText)
     }
 
-    fun playMemeSoundEffectPreview(effect: MemeSoundEffect) {
+    fun playMemeSoundEffectPreview(effect: MemeSoundEffect, preparedSfxFile: File? = null) {
         stopPlayback()
-        val sfxFile = runCatching { soundboard.ensureSoundEffectFile(effect) }.getOrNull() ?: return
+        val sfxFile = preparedSfxFile
+            ?: runCatching { soundboard.ensureSoundEffectFile(effect) }.getOrNull()
+            ?: return
+        if (!sfxFile.exists() || sfxFile.length() == 0L) return
         playAudioFile(
             stickerId = "sfx_preview_${effect.key}",
             audioFile = sfxFile,
-            onComplete = { _playingStickerId.value = null },
-            onErrorFallback = { _playingStickerId.value = null }
+            onComplete = {
+                if (_playingStickerId.value == "sfx_preview_${effect.key}") {
+                    _playingStickerId.value = null
+                }
+            },
+            onErrorFallback = {
+                if (_playingStickerId.value == "sfx_preview_${effect.key}") {
+                    _playingStickerId.value = null
+                }
+            }
         )
     }
 
@@ -171,9 +187,15 @@ class VoiceStickerManager(private val context: Context) {
     ) {
         try {
             _playingStickerId.value = stickerId
-            mediaPlayer = MediaPlayer().apply {
+            val player = MediaPlayer()
+            mediaPlayer = player
+            player.apply {
                 setDataSource(audioFile.absolutePath)
                 setOnPreparedListener { mp ->
+                    if (mediaPlayer !== mp) {
+                        runCatching { mp.release() }
+                        return@setOnPreparedListener
+                    }
                     runCatching { mp.start() }.onFailure {
                         runCatching { mp.release() }
                         if (mediaPlayer === mp) mediaPlayer = null

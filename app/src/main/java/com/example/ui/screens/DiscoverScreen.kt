@@ -25,11 +25,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -69,6 +75,8 @@ import com.example.data.StickerEntity
 import com.example.ui.DiscoverFilter
 import com.example.ui.components.AutoCarouselBanner
 import com.example.ui.components.StickerPackCard
+import com.example.ui.components.StickerThumbnailTile
+import com.example.ui.components.resolveStickerDrawableResId
 import com.example.ui.components.toCarouselBannerItem
 import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CyberGold
@@ -78,10 +86,15 @@ import com.example.ui.theme.HyperMagenta
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.OutlineCarbon
 import com.example.ui.theme.WhatsAppEmerald
+import java.io.File
 
 @Composable
 fun DiscoverScreen(
     packs: List<PackWithStickers>,
+    filteredStickers: List<Pair<StickerEntity, PackWithStickers>>,
+    recentlyUsedStickers: List<Pair<StickerEntity, PackWithStickers>>,
+    featuredSticker: StickerEntity?,
+    favoriteStickerIds: Set<String>,
     activeBanners: List<AdBannerEntity>,
     realInternetMemes: List<RealInternetMeme>,
     isLoadingRealMemes: Boolean,
@@ -93,6 +106,7 @@ fun DiscoverScreen(
     playingStickerId: String?,
     onBannerClick: (String) -> Unit,
     onRefreshRealMemes: () -> Unit,
+    onPreviewRealMeme: (RealInternetMeme) -> Unit,
     onPreviewRealMemeAudio: (RealInternetMeme) -> Unit,
     onSaveRealMemeAsSticker: (RealInternetMeme) -> Unit,
     onSearchChange: (String) -> Unit,
@@ -101,6 +115,7 @@ fun DiscoverScreen(
     onAddToWhatsApp: (PackWithStickers) -> Unit,
     onDownloadOffline: (String) -> Unit,
     onStickerTap: (StickerEntity) -> Unit,
+    onToggleFavorite: (StickerEntity, String) -> Unit,
     onNavigateToStudio: () -> Unit,
     onNavigateToTrends: () -> Unit,
     modifier: Modifier = Modifier
@@ -120,39 +135,8 @@ fun DiscoverScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Top Reusable AutoCarouselBanner (Text Promos + AdSense/Monetag Ready)
-            if (carouselItems.isNotEmpty()) {
-                item(key = "top_auto_carousel_banner") {
-                    AutoCarouselBanner(
-                        items = carouselItems,
-                        onItemClick = { item -> onBannerClick(item.clickUrl) }
-                    )
-                }
-            }
-
-            // Featured Neo-Desi Hero Banner
-            item(key = "hero_banner") {
-                HeroBannerCard(
-                    autoTrendEnabled = autoTrendEnabled,
-                    onNavigateToStudio = onNavigateToStudio,
-                    onNavigateToTrends = onNavigateToTrends
-                )
-            }
-
-            // Live Real Internet Memes Strip (Real Meme Photos + Real SFX Audio -> 1-Tap Save to WA Pack!)
-            item(key = "live_real_memes_section") {
-                LiveRealInternetMemesSection(
-                    memes = realInternetMemes,
-                    isLoading = isLoadingRealMemes,
-                    savingMemeId = savingMemeId,
-                    onRefresh = onRefreshRealMemes,
-                    onPreviewAudio = onPreviewRealMemeAudio,
-                    onSaveAsSticker = onSaveRealMemeAsSticker
-                )
-            }
-
-            // Search bar
-            item(key = "search_bar") {
+            // Top Home Search Bar for quick keyword search across sticker packs & captions
+            item(key = "home_top_search_bar") {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = onSearchChange,
@@ -161,9 +145,11 @@ fun DiscoverScreen(
                         .testTag("discover_search_input"),
                     placeholder = {
                         Text(
-                            text = "Search 'Moye Moye', 'Kya bolti', Chai, Sigma...",
+                            text = "Search sticker packs by keyword (Moye, Chai, Sigma...)",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     leadingIcon = {
@@ -200,29 +186,92 @@ fun DiscoverScreen(
                 )
             }
 
-            // Category Filter Chips
+            // Top Reusable AutoCarouselBanner (Text Promos + AdSense/Monetag Ready)
+            if (carouselItems.isNotEmpty() && searchQuery.isBlank()) {
+                item(key = "top_auto_carousel_banner") {
+                    AutoCarouselBanner(
+                        items = carouselItems,
+                        onItemClick = { item -> onBannerClick(item.clickUrl) }
+                    )
+                }
+            }
+
+            // Featured Neo-Desi Hero Banner (collapses cleanly when searching by keyword)
+            if (searchQuery.isBlank()) {
+                item(key = "hero_banner") {
+                    HeroBannerCard(
+                        autoTrendEnabled = autoTrendEnabled,
+                        featuredSticker = featuredSticker,
+                        onPreviewFeaturedSticker = { sticker -> onStickerTap(sticker) },
+                        onNavigateToStudio = onNavigateToStudio,
+                        onNavigateToTrends = onNavigateToTrends
+                    )
+                }
+            }
+
+            // Live Real Internet Memes Strip (collapses cleanly when searching by keyword)
+            if (searchQuery.isBlank()) {
+                item(key = "live_real_memes_section") {
+                    LiveRealInternetMemesSection(
+                        memes = realInternetMemes,
+                        isLoading = isLoadingRealMemes,
+                        savingMemeId = savingMemeId,
+                        onRefresh = onRefreshRealMemes,
+                        onPreviewMeme = onPreviewRealMeme,
+                        onPreviewAudio = onPreviewRealMemeAudio,
+                        onSaveAsSticker = onSaveRealMemeAsSticker
+                    )
+                }
+            }
+
+            // Horizontal Scrolling Category Chip Bar right above the Main Sticker Grid
             item(key = "filter_chips") {
                 LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sticker_category_chip_bar"),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(DiscoverFilter.entries) { filter ->
                         val selected = selectedFilter == filter
+                        val chipIcon = when (filter) {
+                            DiscoverFilter.ALL -> Icons.Default.AutoAwesome
+                            DiscoverFilter.TRENDING -> Icons.Default.Whatshot
+                            DiscoverFilter.ANIMATED -> Icons.Default.Bolt
+                            DiscoverFilter.MEMES -> Icons.Default.Mood
+                            DiscoverFilter.VOICED -> Icons.AutoMirrored.Filled.VolumeUp
+                            DiscoverFilter.FAVORITES -> Icons.Default.Favorite
+                            DiscoverFilter.OFFLINE -> Icons.Default.DownloadDone
+                        }
                         FilterChip(
                             selected = selected,
                             onClick = { onSelectFilter(filter) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = chipIcon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
                             label = {
                                 Text(
-                                    text = filter.label,
+                                    text = if (filter == DiscoverFilter.FAVORITES && favoriteStickerIds.isNotEmpty()) {
+                                        "${filter.label} (${favoriteStickerIds.size})"
+                                    } else {
+                                        filter.label
+                                    },
                                     style = MaterialTheme.typography.labelLarge
                                 )
                             },
                             modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}"),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = WhatsAppEmerald,
                                 selectedLabelColor = Color(0xFF04210F),
+                                selectedLeadingIconColor = Color(0xFF04210F),
                                 containerColor = CarbonSurface,
-                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                iconColor = if (filter == DiscoverFilter.FAVORITES) HyperMagenta else CyberGold
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
@@ -235,7 +284,116 @@ fun DiscoverScreen(
                 }
             }
 
-            // Section Title
+            // Recently Used Section (Last 5 Interacted Stickers) at the top of the Sticker Grid
+            item(key = "recently_used_section") {
+                RecentlyUsedStickersSection(
+                    recentStickers = recentlyUsedStickers,
+                    favoriteStickerIds = favoriteStickerIds,
+                    playingStickerId = playingStickerId,
+                    onStickerTap = onStickerTap,
+                    onToggleFavorite = onToggleFavorite
+                )
+            }
+
+            // Main Sticker Grid Header
+            item(key = "sticker_grid_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (selectedFilter == DiscoverFilter.ALL) {
+                            "Sticker Grid (${filteredStickers.size})"
+                        } else {
+                            "${selectedFilter.label} Stickers (${filteredStickers.size})"
+                        },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Tap to preview • ♥ Favorite",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CyberGold
+                    )
+                }
+            }
+
+            // Main 3-Column Sticker Grid with Heart Favorite Button on every sticker card
+            if (filteredStickers.isEmpty()) {
+                item(key = "empty_sticker_grid") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = CarbonSurface,
+                        border = BorderStroke(1.dp, OutlineCarbon)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (selectedFilter == DiscoverFilter.FAVORITES) Icons.Default.Favorite else Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = if (selectedFilter == DiscoverFilter.FAVORITES) HyperMagenta else CyberGold,
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Text(
+                                text = if (selectedFilter == DiscoverFilter.FAVORITES) {
+                                    "No favorited stickers yet"
+                                } else {
+                                    "No stickers match this filter"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White
+                            )
+                            Text(
+                                text = if (selectedFilter == DiscoverFilter.FAVORITES) {
+                                    "Tap the heart icon on any sticker card to save it to your cloud favorites."
+                                } else {
+                                    "Try switching category chips above or create one in AI Studio."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            } else {
+                val gridRows = filteredStickers.take(18).chunked(3)
+                items(
+                    items = gridRows,
+                    key = { row -> "grid_row_${row.first().first.id}" }
+                ) { rowItems ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("main_sticker_grid_row"),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowItems.forEach { (sticker, packWithStickers) ->
+                            StickerThumbnailTile(
+                                sticker = sticker,
+                                isPlayingVoice = playingStickerId == sticker.id,
+                                onClick = { onStickerTap(sticker) },
+                                modifier = Modifier.weight(1f),
+                                isFavorited = sticker.id in favoriteStickerIds,
+                                onToggleFavorite = {
+                                    onToggleFavorite(sticker, packWithStickers.pack.category)
+                                }
+                            )
+                        }
+                        repeat((3 - rowItems.size).coerceAtLeast(0)) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            // Curated Packs Section Title
             item(key = "section_header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -246,7 +404,7 @@ fun DiscoverScreen(
                         text = if (selectedFilter == DiscoverFilter.ALL) {
                             "Real Photo & Voiced Packs"
                         } else {
-                            "${selectedFilter.label} (${packs.size})"
+                            "${selectedFilter.label} Packs (${packs.size})"
                         },
                         style = MaterialTheme.typography.titleLarge,
                         color = Color.White
@@ -323,8 +481,94 @@ fun DiscoverScreen(
                         onOpenPack = { onOpenPack(packWithStickers.pack.id) },
                         onAddToWhatsApp = { onAddToWhatsApp(packWithStickers) },
                         onDownloadOffline = { onDownloadOffline(packWithStickers.pack.id) },
-                        onStickerTap = onStickerTap
+                        onStickerTap = onStickerTap,
+                        favoriteStickerIds = favoriteStickerIds,
+                        onToggleFavorite = onToggleFavorite
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentlyUsedStickersSection(
+    recentStickers: List<Pair<StickerEntity, PackWithStickers>>,
+    favoriteStickerIds: Set<String>,
+    playingStickerId: String?,
+    onStickerTap: (StickerEntity) -> Unit,
+    onToggleFavorite: (StickerEntity, String) -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("recently_used_section"),
+        shape = RoundedCornerShape(20.dp),
+        color = CarbonSurface,
+        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.35f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.History,
+                        contentDescription = null,
+                        tint = ElectricCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Recently Used",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White
+                    )
+                }
+                Text(
+                    text = "${recentStickers.size}/5",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ElectricCyan
+                )
+            }
+
+            if (recentStickers.isEmpty()) {
+                Text(
+                    text = "Tap, favorite, or save any sticker below to track your last 5 interacted stickers here.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("recently_used_row")
+                ) {
+                    items(
+                        items = recentStickers.take(5),
+                        key = { (sticker, _) -> "recent_${sticker.id}" }
+                    ) { (sticker, packWithStickers) ->
+                        StickerThumbnailTile(
+                            sticker = sticker,
+                            isPlayingVoice = playingStickerId == sticker.id,
+                            onClick = { onStickerTap(sticker) },
+                            modifier = Modifier.width(86.dp),
+                            isFavorited = sticker.id in favoriteStickerIds,
+                            onToggleFavorite = {
+                                onToggleFavorite(sticker, packWithStickers.pack.category)
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -337,6 +581,7 @@ private fun LiveRealInternetMemesSection(
     isLoading: Boolean,
     savingMemeId: String?,
     onRefresh: () -> Unit,
+    onPreviewMeme: (RealInternetMeme) -> Unit,
     onPreviewAudio: (RealInternetMeme) -> Unit,
     onSaveAsSticker: (RealInternetMeme) -> Unit
 ) {
@@ -364,7 +609,7 @@ private fun LiveRealInternetMemesSection(
                         color = Color.White
                     )
                     Text(
-                        text = "Real meme photos • Tap sound or 1-tap Save as WA Sticker",
+                        text = "Tap meme to preview full-size • Speaker for SFX • 1-tap Save",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -434,11 +679,15 @@ private fun LiveRealInternetMemesSection(
                                     .height(132.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(ElevatedCarbon)
-                                    .clickable { onPreviewAudio(meme) }
+                                    .clickable { onPreviewMeme(meme) }
+                                    .testTag("real_meme_preview_tap_${meme.id}")
                             ) {
                                 AsyncImage(
                                     model = ImageRequest.Builder(context)
                                         .data(meme.imageUrl)
+                                        .placeholder(R.drawable.meme_shocked_bro_1795778955452)
+                                        .error(R.drawable.meme_shocked_bro_1795778955452)
+                                        .fallback(R.drawable.meme_shocked_bro_1795778955452)
                                         .crossfade(true)
                                         .build(),
                                     contentDescription = meme.title,
@@ -526,16 +775,32 @@ private fun LiveRealInternetMemesSection(
 @Composable
 private fun HeroBannerCard(
     autoTrendEnabled: Boolean,
+    featuredSticker: StickerEntity?,
+    onPreviewFeaturedSticker: (StickerEntity) -> Unit,
     onNavigateToStudio: () -> Unit,
     onNavigateToTrends: () -> Unit
 ) {
     val context = LocalContext.current
+    val featuredFallbackRes = remember(featuredSticker?.bgDrawableName) {
+        resolveStickerDrawableResId(featuredSticker?.bgDrawableName.orEmpty())
+    }
+    val featuredFile = remember(featuredSticker?.imagePath) {
+        featuredSticker?.imagePath
+            ?.takeIf { it.isNotBlank() }
+            ?.let(::File)
+            ?.takeIf { it.exists() && it.length() > 0L }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(216.dp)
+            .height(232.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(ElevatedCarbon)
+            .clickable(enabled = featuredSticker != null) {
+                featuredSticker?.let(onPreviewFeaturedSticker)
+            }
+            .testTag("hero_banner_card")
     ) {
         AsyncImage(
             model = ImageRequest.Builder(context)
@@ -564,49 +829,98 @@ private fun HeroBannerCard(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(18.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = ObsidianBg.copy(alpha = 0.78f),
-                    border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.55f))
-                ) {
-                    Text(
-                        text = "SIGMAOG REAL MEMES",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = WhatsAppEmerald,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
-
-                if (autoTrendEnabled) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = HyperMagenta.copy(alpha = 0.22f),
-                        border = BorderStroke(1.dp, HyperMagenta.copy(alpha = 0.65f))
+                        color = ObsidianBg.copy(alpha = 0.78f),
+                        border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = "SIGMAOG REAL MEMES",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = WhatsAppEmerald,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+
+                    if (autoTrendEnabled) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = HyperMagenta.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, HyperMagenta.copy(alpha = 0.65f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Radar,
+                                    contentDescription = null,
+                                    tint = HyperMagenta,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "AUTO-RADAR ON",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Interactive Top Sticker Preview Pill — 1-tap launches StickerPreviewDialog with SFX
+                if (featuredSticker != null) {
+                    Surface(
+                        onClick = { onPreviewFeaturedSticker(featuredSticker) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = ObsidianBg.copy(alpha = 0.88f),
+                        border = BorderStroke(1.5.dp, CyberGold.copy(alpha = 0.85f)),
+                        modifier = Modifier.testTag("hero_top_sticker_preview")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Radar,
-                                contentDescription = null,
-                                tint = HyperMagenta,
-                                modifier = Modifier.size(13.dp)
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(featuredFile ?: featuredFallbackRes)
+                                    .placeholder(featuredFallbackRes)
+                                    .error(featuredFallbackRes)
+                                    .fallback(featuredFallbackRes)
+                                    .size(128)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = "Preview featured top sticker",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
                             )
-                            Text(
-                                text = "AUTO-RADAR ON",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White
-                            )
+                            Column {
+                                Text(
+                                    text = "PREVIEW STICKER",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = CyberGold
+                                )
+                                Text(
+                                    text = featuredSticker.captionTop.ifBlank { "Sigma Boss" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -29,7 +31,9 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -37,6 +41,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -60,6 +65,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,8 +78,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audio.MemeSoundEffect
 import com.example.data.BannerNetworkType
@@ -112,10 +123,27 @@ fun AdminPanelScreen(
     val settings by adminViewModel.settings.collectAsStateWithLifecycle()
     val isAdminVerified by adminViewModel.isAdminVerified.collectAsStateWithLifecycle()
     val isUnlocked by adminViewModel.isPasscodeUnlocked.collectAsStateWithLifecycle()
+    val isVerifyingPin by adminViewModel.isVerifyingPin.collectAsStateWithLifecycle()
+    val pinErrorMessage by adminViewModel.pinErrorMessage.collectAsStateWithLifecycle()
+    val lockoutRemainingSeconds by adminViewModel.lockoutRemainingSeconds.collectAsStateWithLifecycle()
+    val sessionRemainingSeconds by adminViewModel.sessionRemainingSeconds.collectAsStateWithLifecycle()
+    val sessionExpiredNotice by adminViewModel.sessionExpiredNotice.collectAsStateWithLifecycle()
     val cloudSyncState by adminViewModel.cloudSyncState.collectAsStateWithLifecycle()
     val cloudPacks by adminViewModel.cloudPacks.collectAsStateWithLifecycle()
     val adminEmail by adminViewModel.adminEmail.collectAsStateWithLifecycle()
     val statusMessage by adminViewModel.statusMessage.collectAsStateWithLifecycle()
+
+    // Automatically trigger Admin Session Out whenever the app is closed or backgrounded
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, adminViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                adminViewModel.onAppBackgroundedOrClosed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(statusMessage) {
@@ -128,13 +156,62 @@ fun AdminPanelScreen(
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0=Stickers, 1=Banners, 2=Support, 3=Security
     var showCreatePackDialog by remember { mutableStateOf(false) }
+    var showSessionOutDialog by remember { mutableStateOf(false) }
     var addStickerTargetPackId by remember { mutableStateOf<String?>(null) }
     var expandedPackId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    if (showSessionOutDialog) {
+        AlertDialog(
+            onDismissRequest = { showSessionOutDialog = false },
+            containerColor = CarbonSurface,
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.PowerSettingsNew,
+                    contentDescription = null,
+                    tint = DangerRed
+                )
+            },
+            title = { Text("Request Admin Session Out?", color = Color.White) },
+            text = {
+                Text(
+                    text = "Ending this admin session will immediately lock all admin controls. You will need to re-enter your Admin PIN to unlock again.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSessionOutDialog = false
+                        adminViewModel.requestSessionOut("Admin session signed out by request. Enter PIN to unlock.")
+                    },
+                    modifier = Modifier.testTag("confirm_admin_session_out_btn"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DangerRed,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("Session Out & Lock")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showSessionOutDialog = false
+                        adminViewModel.requestSessionOut("Admin session closed securely.")
+                        onBack()
+                    }
+                ) {
+                    Text("Lock & Exit", color = CyberGold)
+                }
+            }
+        )
+    }
 
     if (showCreatePackDialog) {
         AdminCreatePackDialog(
             onDismiss = { showCreatePackDialog = false },
             onConfirm = { name, publisher, category, desc, live ->
+                adminViewModel.recordAdminActivity()
                 adminViewModel.createAdminPack(name, publisher, category, desc, live)
                 showCreatePackDialog = false
             }
@@ -145,6 +222,7 @@ fun AdminPanelScreen(
         AdminAddStickerDialog(
             onDismiss = { addStickerTargetPackId = null },
             onConfirm = { top, bottom, voice, emojis, accent, anim, sfx, bgDrawable, live ->
+                adminViewModel.recordAdminActivity()
                 adminViewModel.addStickerToPack(
                     packId = packId,
                     captionTop = top,
@@ -160,6 +238,12 @@ fun AdminPanelScreen(
                 addStickerTargetPackId = null
             }
         )
+    }
+
+    val formattedCountdown = remember(sessionRemainingSeconds) {
+        val mins = sessionRemainingSeconds / 60
+        val secs = sessionRemainingSeconds % 60
+        "%02d:%02d".format(mins, secs)
     }
 
     Scaffold(
@@ -193,9 +277,13 @@ fun AdminPanelScreen(
                                 color = Color.White
                             )
                             Text(
-                                text = if (isAdminVerified) "Firestore Admin Verified" else "Local Admin Mode",
+                                text = if (isUnlocked) {
+                                    "Session $formattedCountdown • Auto-lock on close"
+                                } else {
+                                    "PIN Protected • Session Locked"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isAdminVerified) WhatsAppEmerald else CyberGold
+                                color = if (isUnlocked) WhatsAppEmerald else CyberGold
                             )
                         }
                     }
@@ -214,15 +302,23 @@ fun AdminPanelScreen(
                 },
                 actions = {
                     if (isUnlocked) {
-                        IconButton(
-                            onClick = { adminViewModel.lockSession() },
-                            modifier = Modifier.testTag("admin_lock_btn")
+                        OutlinedButton(
+                            onClick = { showSessionOutDialog = true },
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .testTag("admin_session_out_btn"),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.7f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Lock,
-                                contentDescription = "Lock admin session",
-                                tint = DangerRed
+                                imageVector = Icons.Default.PowerSettingsNew,
+                                contentDescription = "Request Session Out",
+                                modifier = Modifier.size(16.dp)
                             )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Session Out", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 },
@@ -237,10 +333,12 @@ fun AdminPanelScreen(
             contentAlignment = Alignment.TopCenter
         ) {
             if (!isUnlocked) {
-                AdminPasscodeGate(
-                    isClaimed = settings.isAdminPasscodeClaimed,
-                    onClaimPasscode = adminViewModel::claimOrUpdatePasscode,
-                    onUnlock = adminViewModel::unlockWithPasscode
+                AdminPinLockGate(
+                    isVerifying = isVerifyingPin,
+                    pinErrorMessage = pinErrorMessage,
+                    lockoutRemainingSeconds = lockoutRemainingSeconds,
+                    sessionExpiredNotice = sessionExpiredNotice,
+                    onUnlockWithPin = adminViewModel::unlockWithPin
                 )
             } else {
                 LazyColumn(
@@ -309,7 +407,10 @@ fun AdminPanelScreen(
                             labels.forEachIndexed { idx, label ->
                                 SegmentedButton(
                                     selected = selectedTab == idx,
-                                    onClick = { selectedTab = idx },
+                                    onClick = {
+                                        selectedTab = idx
+                                        adminViewModel.recordAdminActivity()
+                                    },
                                     shape = SegmentedButtonDefaults.itemShape(idx, labels.size),
                                     modifier = Modifier.testTag("admin_tab_$idx"),
                                     colors = SegmentedButtonDefaults.colors(
@@ -631,13 +732,18 @@ fun AdminPanelScreen(
                         }
 
                         3 -> {
-                            // TAB 3: SECURITY, PASSCODE & ACCOUNT SIGN-OUT
+                            // TAB 3: SECURITY, SESSION OUT, PIN & ACCOUNT SIGN-OUT
                             item(key = "security_overview") {
                                 AdminSecurityTab(
                                     adminEmail = adminEmail,
                                     isAdminVerified = isAdminVerified,
+                                    sessionCountdownLabel = formattedCountdown,
+                                    currentTimeoutSeconds = settings.adminSessionTimeoutSeconds,
+                                    isCustomPinSet = settings.isCustomAdminPinSet,
+                                    onSelectTimeout = adminViewModel::updateSessionTimeoutSeconds,
                                     onUpdatePasscode = adminViewModel::claimOrUpdatePasscode,
-                                    onLockAdmin = adminViewModel::lockSession,
+                                    onResetDefaultPin = adminViewModel::resetToDefaultPin,
+                                    onRequestSessionOut = { showSessionOutDialog = true },
                                     onSignOut = onSignOut
                                 )
                             }
@@ -650,13 +756,15 @@ fun AdminPanelScreen(
 }
 
 @Composable
-private fun AdminPasscodeGate(
-    isClaimed: Boolean,
-    onClaimPasscode: (String) -> Unit,
-    onUnlock: (String) -> Boolean
+private fun AdminPinLockGate(
+    isVerifying: Boolean,
+    pinErrorMessage: String?,
+    lockoutRemainingSeconds: Int,
+    sessionExpiredNotice: String?,
+    onUnlockWithPin: (String) -> Unit
 ) {
-    var passcode by remember { mutableStateOf("") }
-    var confirmPasscode by remember { mutableStateOf("") }
+    var pinInput by remember { mutableStateOf("") }
+    val isLockedOut = lockoutRemainingSeconds > 0
 
     Column(
         modifier = Modifier
@@ -666,65 +774,130 @@ private fun AdminPasscodeGate(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Icon(
-            imageVector = Icons.Default.Shield,
-            contentDescription = null,
-            tint = CyberGold,
-            modifier = Modifier.size(54.dp)
+        Surface(
+            shape = CircleShape,
+            color = CyberGold.copy(alpha = 0.14f),
+            border = BorderStroke(1.5.dp, CyberGold.copy(alpha = 0.6f))
+        ) {
+            Icon(
+                imageVector = Icons.Default.Shield,
+                contentDescription = null,
+                tint = CyberGold,
+                modifier = Modifier
+                    .padding(18.dp)
+                    .size(44.dp)
+            )
+        }
+
+        Text(
+            text = "Admin PIN Required",
+            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+            color = Color.White,
+            textAlign = TextAlign.Center
         )
         Text(
-            text = if (isClaimed) "Unlock Admin Panel" else "First-Run Admin Setup",
-            style = MaterialTheme.typography.headlineMedium,
-            color = Color.White
-        )
-        Text(
-            text = if (isClaimed) {
-                "Enter your secret Admin passcode to manage live/hidden stickers, carousel banners, and support."
-            } else {
-                "Create your private Admin Passcode (4–20 characters). Salted and hashed locally with PBKDF2-HMAC-SHA256."
-            },
+            text = "Protected by PBKDF2-HMAC-SHA256 PIN lock. Session automatically signs out whenever the app closes or times out.",
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
         )
 
+        // Session Out / Auto-Lock Notification Banner
+        sessionExpiredNotice?.let { notice ->
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_session_expired_banner"),
+                shape = RoundedCornerShape(14.dp),
+                color = CyberGold.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.55f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Timer,
+                        contentDescription = null,
+                        tint = CyberGold,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = notice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CyberGold
+                    )
+                }
+            }
+        }
+
+        // Visual 7-dot PIN progress bar
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val dotCount = maxOf(7, pinInput.length.coerceAtMost(12))
+            repeat(dotCount) { idx ->
+                val filled = idx < pinInput.length
+                Surface(
+                    modifier = Modifier.size(12.dp),
+                    shape = CircleShape,
+                    color = if (filled) CyberGold else OutlineCarbon,
+                    border = BorderStroke(1.dp, if (filled) CyberGold else OutlineCarbon)
+                ) {}
+            }
+        }
+
         OutlinedTextField(
-            value = passcode,
-            onValueChange = { passcode = it },
-            label = { Text(if (isClaimed) "Admin Passcode" else "Create Admin Passcode") },
+            value = pinInput,
+            onValueChange = { raw ->
+                pinInput = raw.filter { it.isDigit() }.take(16)
+            },
+            label = { Text("Enter Admin PIN") },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = CyberGold
+                )
+            },
             visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
             singleLine = true,
+            enabled = !isVerifying && !isLockedOut,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("admin_passcode_input"),
             shape = RoundedCornerShape(14.dp)
         )
 
-        if (!isClaimed) {
-            OutlinedTextField(
-                value = confirmPasscode,
-                onValueChange = { confirmPasscode = it },
-                label = { Text("Confirm Passcode") },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("admin_passcode_confirm_input"),
-                shape = RoundedCornerShape(14.dp)
-            )
+        pinErrorMessage?.let { err ->
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = DangerRed.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.5f))
+            ) {
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DangerRed,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
         }
 
         Button(
             onClick = {
-                if (isClaimed) {
-                    onUnlock(passcode)
-                } else if (passcode.length >= 4 && passcode == confirmPasscode) {
-                    onClaimPasscode(passcode)
-                }
+                val attempt = pinInput
+                pinInput = ""
+                onUnlockWithPin(attempt)
             },
-            enabled = if (isClaimed) passcode.isNotBlank() else passcode.length >= 4 && passcode == confirmPasscode,
+            enabled = pinInput.length >= 4 && !isVerifying && !isLockedOut,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(50.dp)
+                .height(52.dp)
                 .testTag("admin_unlock_btn"),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(
@@ -732,10 +905,19 @@ private fun AdminPasscodeGate(
                 contentColor = Color(0xFF1A1200)
             )
         ) {
-            Text(
-                text = if (isClaimed) "Unlock Admin Controls" else "Claim Admin Access",
-                style = MaterialTheme.typography.labelLarge
-            )
+            if (isVerifying) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = Color(0xFF1A1200)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Verifying PIN...", style = MaterialTheme.typography.labelLarge)
+            } else if (isLockedOut) {
+                Text("Locked (${lockoutRemainingSeconds}s)", style = MaterialTheme.typography.labelLarge)
+            } else {
+                Text("Unlock Admin Panel", style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }
@@ -974,11 +1156,16 @@ private fun AdminTicketCard(
 private fun AdminSecurityTab(
     adminEmail: String,
     isAdminVerified: Boolean,
+    sessionCountdownLabel: String,
+    currentTimeoutSeconds: Int,
+    isCustomPinSet: Boolean,
+    onSelectTimeout: (Int) -> Unit,
     onUpdatePasscode: (String) -> Unit,
-    onLockAdmin: () -> Unit,
+    onResetDefaultPin: () -> Unit,
+    onRequestSessionOut: () -> Unit,
     onSignOut: () -> Unit
 ) {
-    var newPasscode by remember { mutableStateOf("") }
+    var newPin by remember { mutableStateOf("") }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(
@@ -991,15 +1178,84 @@ private fun AdminSecurityTab(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Security & Cloud Status",
+                    text = "Security & Session Protection",
                     style = MaterialTheme.typography.titleLarge,
                     color = Color.White
                 )
                 Text(
-                    text = "• Account: ${adminEmail.ifBlank { "Signed in via Google" }} (${if (isAdminVerified) "Verified Cloud Admin" else "Standard User"})\n• Firebase App Check + zero-trust Firestore Rules protect all collections\n• Zero hardcoded API keys in APK source code\n• Strict HTTPS-only link validation for AutoCarouselBanner\n• Local Admin Passcode salted & hashed with PBKDF2-HMAC-SHA256",
+                    text = "• Account: ${adminEmail.ifBlank { "Signed-in User" }} (${if (isAdminVerified) "Verified Cloud Admin" else "PIN-Protected Admin"})\n" +
+                        "• Active Session Time Left: $sessionCountdownLabel\n" +
+                        "• Auto Session Out on App Close: ENABLED (locks immediately when app closes or moves to background)\n" +
+                        "• PIN Lock: Salted PBKDF2-HMAC-SHA256 with 5-attempt cooldown\n" +
+                        "• Strict HTTPS-only link validation for AutoCarouselBanner",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        // Session Out & Timeout Controls
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = CarbonSurface),
+            border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.45f))
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Timer, contentDescription = null, tint = CyberGold)
+                    Text(
+                        text = "Session Out & Auto-Lock Timeout",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White
+                    )
+                }
+                Text(
+                    text = "Automatically locks Admin Panel after inactivity or whenever the app is closed.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val presets = listOf(120 to "2 min", 300 to "5 min", 900 to "15 min")
+                    presets.forEach { (secs, label) ->
+                        FilterChip(
+                            selected = currentTimeoutSeconds == secs,
+                            onClick = { onSelectTimeout(secs) },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = CyberGold,
+                                selectedLabelColor = Color(0xFF1A1200)
+                            )
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onRequestSessionOut,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("admin_request_session_out_btn"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DangerRed,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PowerSettingsNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Request Admin Session Out Now", style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
 
@@ -1013,15 +1269,16 @@ private fun AdminSecurityTab(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Change Local Admin Passcode",
+                    text = "Change Admin PIN",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = Color.White
                 )
                 OutlinedTextField(
-                    value = newPasscode,
-                    onValueChange = { newPasscode = it },
-                    label = { Text("New Passcode (4–20 chars)") },
+                    value = newPin,
+                    onValueChange = { raw -> newPin = raw.filter { it.isDigit() }.take(16) },
+                    label = { Text("New Numeric PIN (4–16 digits)") },
                     visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
@@ -1029,10 +1286,10 @@ private fun AdminSecurityTab(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = {
-                            onUpdatePasscode(newPasscode)
-                            newPasscode = ""
+                            onUpdatePasscode(newPin)
+                            newPin = ""
                         },
-                        enabled = newPasscode.length >= 4,
+                        enabled = newPin.length >= 4,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -1040,15 +1297,17 @@ private fun AdminSecurityTab(
                             contentColor = Color(0xFF1A1200)
                         )
                     ) {
-                        Text("Update Passcode", style = MaterialTheme.typography.labelLarge)
+                        Text("Save New PIN", style = MaterialTheme.typography.labelLarge)
                     }
-                    OutlinedButton(
-                        onClick = onLockAdmin,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.7f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed)
-                    ) {
-                        Text("Lock", style = MaterialTheme.typography.labelLarge)
+                    if (isCustomPinSet) {
+                        OutlinedButton(
+                            onClick = onResetDefaultPin,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.7f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan)
+                        ) {
+                            Text("Reset PIN", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }
@@ -1066,7 +1325,7 @@ private fun AdminSecurityTab(
         ) {
             Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Sign Out of Google Account", style = MaterialTheme.typography.labelLarge)
+            Text("Sign Out of Account", style = MaterialTheme.typography.labelLarge)
         }
     }
 }

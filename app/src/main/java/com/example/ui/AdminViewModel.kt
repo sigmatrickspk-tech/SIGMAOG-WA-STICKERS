@@ -25,6 +25,8 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +38,8 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 
 private const val TAG = "AdminViewModel"
+private const val MAX_FAILED_PIN_ATTEMPTS = 5
+private const val PIN_LOCKOUT_SECONDS = 30
 
 sealed interface CloudSyncState {
     data object Loading : CloudSyncState
@@ -45,8 +49,8 @@ sealed interface CloudSyncState {
 
 /**
  * Dedicated AdminViewModel powering the Scaffold-based Admin Panel.
- * Coordinates both Cloud Firestore (packs, AutoCarouselBanner slides, support tickets)
- * and local Room offline storage, with live/hide visibility toggles and verified admin access.
+ * Coordinates both Cloud Firestore and local Room offline storage,
+ * strictly gated behind PBKDF2-verified Admin PIN + auto Session Out when closed or idle.
  */
 class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -82,8 +86,27 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     private val _isAdminVerified = MutableStateFlow(false)
     val isAdminVerified: StateFlow<Boolean> = _isAdminVerified.asStateFlow()
 
+    // Always starts locked on launch and after app close — requires Admin PIN every session
     private val _isPasscodeUnlocked = MutableStateFlow(false)
     val isPasscodeUnlocked: StateFlow<Boolean> = _isPasscodeUnlocked.asStateFlow()
+
+    private val _isVerifyingPin = MutableStateFlow(false)
+    val isVerifyingPin: StateFlow<Boolean> = _isVerifyingPin.asStateFlow()
+
+    private val _pinErrorMessage = MutableStateFlow<String?>(null)
+    val pinErrorMessage: StateFlow<String?> = _pinErrorMessage.asStateFlow()
+
+    private val _failedPinAttempts = MutableStateFlow(0)
+    val failedPinAttempts: StateFlow<Int> = _failedPinAttempts.asStateFlow()
+
+    private val _lockoutRemainingSeconds = MutableStateFlow(0)
+    val lockoutRemainingSeconds: StateFlow<Int> = _lockoutRemainingSeconds.asStateFlow()
+
+    private val _sessionRemainingSeconds = MutableStateFlow(300)
+    val sessionRemainingSeconds: StateFlow<Int> = _sessionRemainingSeconds.asStateFlow()
+
+    private val _sessionExpiredNotice = MutableStateFlow<String?>(null)
+    val sessionExpiredNotice: StateFlow<String?> = _sessionExpiredNotice.asStateFlow()
 
     private val _adminEmail = MutableStateFlow(FirebaseAuth.getInstance().currentUser?.email.orEmpty())
     val adminEmail: StateFlow<String> = _adminEmail.asStateFlow()
@@ -91,15 +114,24 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
+    private var sessionTimerJob: Job? = null
+    private var lockoutTimerJob: Job? = null
+
     init {
         viewModelScope.launch {
             val verified = cloudRepo.checkIsAdmin()
             _isAdminVerified.value = verified
-            if (verified) {
-                // Verified Firebase admin auto-unlocks smoothly
-                _isPasscodeUnlocked.value = true
+            if (FirebaseAuth.getInstance().currentUser != null) {
+                observeCloudCollections(verified)
+            } else {
+                _cloudSyncState.value = CloudSyncState.Ready
             }
-            observeCloudCollections(verified)
+        }
+        viewModelScope.launch {
+            preferences.settingsFlow.collect { appSettings ->
+                val firebaseEmail = FirebaseAuth.getInstance().currentUser?.email.orEmpty()
+                _adminEmail.value = firebaseEmail.ifBlank { appSettings.activeLocalUserEmail }
+            }
         }
     }
 
@@ -164,12 +196,57 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         _statusMessage.value = null
     }
 
-    // --- Admin Security (Verified Google Admin + Local Salted PBKDF2 Passcode) ---
+    // --- Admin Security (PBKDF2 PIN Lock + App-Close Auto Session Out + Inactivity Timeout) ---
 
-    fun claimOrUpdatePasscode(passcode: String) {
-        val clean = passcode.trim()
-        if (clean.length < 4 || clean.length > 20) {
-            _statusMessage.value = "Admin passcode must be 4–20 characters."
+    fun unlockWithPin(enteredPin: String) {
+        if (_isVerifyingPin.value) return
+        if (_lockoutRemainingSeconds.value > 0) {
+            _pinErrorMessage.value = "Too many wrong attempts. Wait ${_lockoutRemainingSeconds.value}s."
+            return
+        }
+        val clean = enteredPin.trim()
+        if (clean.length < 4) {
+            _pinErrorMessage.value = "Enter your Admin PIN."
+            return
+        }
+
+        _isVerifyingPin.value = true
+        _pinErrorMessage.value = null
+        viewModelScope.launch {
+            val s = settings.value
+            val ok = withContext(Dispatchers.Default) {
+                SecurityUtils.verifyAdminPin(
+                    enteredPin = clean,
+                    customSaltBase64 = s.adminPasscodeSalt,
+                    customHashBase64 = s.adminPasscodeHash
+                )
+            }
+            _isVerifyingPin.value = false
+            if (ok) {
+                _failedPinAttempts.value = 0
+                _pinErrorMessage.value = null
+                _sessionExpiredNotice.value = null
+                _isPasscodeUnlocked.value = true
+                startOrResetSessionTimer()
+                _statusMessage.value = "Admin Panel unlocked. Auto session-out active."
+            } else {
+                val nextAttempts = _failedPinAttempts.value + 1
+                _failedPinAttempts.value = nextAttempts
+                if (nextAttempts >= MAX_FAILED_PIN_ATTEMPTS) {
+                    startLockoutCooldown()
+                    _pinErrorMessage.value = "PIN locked for ${PIN_LOCKOUT_SECONDS}s after $MAX_FAILED_PIN_ATTEMPTS wrong tries."
+                } else {
+                    val left = MAX_FAILED_PIN_ATTEMPTS - nextAttempts
+                    _pinErrorMessage.value = "Incorrect Admin PIN ($left attempt${if (left == 1) "" else "s"} left)."
+                }
+            }
+        }
+    }
+
+    fun claimOrUpdatePasscode(newPin: String) {
+        val clean = newPin.trim()
+        if (clean.length < 4 || clean.length > 16 || !clean.all { it.isDigit() }) {
+            _statusMessage.value = "Admin PIN must be 4–16 digits."
             return
         }
         viewModelScope.launch {
@@ -178,24 +255,103 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 val hash = SecurityUtils.hashPasscode(clean, salt)
                 preferences.saveAdminPasscodeHash(salt, hash)
             }
-            _isPasscodeUnlocked.value = true
-            _statusMessage.value = "Admin passcode securely saved."
+            recordAdminActivity()
+            _statusMessage.value = "Admin PIN updated and securely hashed."
         }
     }
 
-    fun unlockWithPasscode(passcode: String): Boolean {
-        val s = settings.value
-        val ok = SecurityUtils.verifyPasscode(passcode.trim(), s.adminPasscodeSalt, s.adminPasscodeHash)
-        if (ok) {
-            _isPasscodeUnlocked.value = true
-        } else {
-            _statusMessage.value = "Incorrect admin passcode."
+    fun resetToDefaultPin() {
+        viewModelScope.launch {
+            preferences.resetAdminPasscodeToDefault()
+            recordAdminActivity()
+            _statusMessage.value = "Restored default Admin PIN."
         }
-        return ok
+    }
+
+    fun updateSessionTimeoutSeconds(seconds: Int) {
+        viewModelScope.launch {
+            preferences.setAdminSessionTimeoutSeconds(seconds)
+            if (_isPasscodeUnlocked.value) {
+                startOrResetSessionTimer(seconds)
+            }
+            _statusMessage.value = "Admin auto session-out set to ${seconds / 60} min."
+        }
+    }
+
+    fun recordAdminActivity() {
+        if (_isPasscodeUnlocked.value) {
+            startOrResetSessionTimer()
+        }
+    }
+
+    /**
+     * Triggered automatically via Lifecycle.Event.ON_STOP when the app is closed or backgrounded.
+     * Immediately expires the Admin session so returning to the app always requires PIN re-entry.
+     */
+    fun onAppBackgroundedOrClosed() {
+        if (_isPasscodeUnlocked.value) {
+            sessionTimerJob?.cancel()
+            _isPasscodeUnlocked.value = false
+            _sessionRemainingSeconds.value = 0
+            _sessionExpiredNotice.value =
+                "Session Out: App was closed or backgrounded. Enter Admin PIN to unlock again."
+        }
+    }
+
+    /**
+     * Explicit Admin Session Out request from the top bar or Security tab.
+     */
+    fun requestSessionOut(reason: String = "Admin session ended securely. Enter PIN to re-enter.") {
+        sessionTimerJob?.cancel()
+        _isPasscodeUnlocked.value = false
+        _sessionRemainingSeconds.value = 0
+        _sessionExpiredNotice.value = reason
+        _statusMessage.value = "Admin session signed out & locked."
     }
 
     fun lockSession() {
-        _isPasscodeUnlocked.value = false
+        requestSessionOut("Admin panel locked. Enter PIN to unlock.")
+    }
+
+    private fun startOrResetSessionTimer(overrideSeconds: Int? = null) {
+        sessionTimerJob?.cancel()
+        val totalSeconds = (overrideSeconds ?: settings.value.adminSessionTimeoutSeconds).coerceIn(60, 1800)
+        _sessionRemainingSeconds.value = totalSeconds
+        sessionTimerJob = viewModelScope.launch {
+            var remaining = totalSeconds
+            while (remaining > 0 && _isPasscodeUnlocked.value) {
+                delay(1_000L)
+                remaining -= 1
+                _sessionRemainingSeconds.value = remaining
+            }
+            if (_isPasscodeUnlocked.value && remaining <= 0) {
+                _isPasscodeUnlocked.value = false
+                _sessionExpiredNotice.value =
+                    "Session Out: Admin session timed out after ${totalSeconds / 60} min of inactivity. Re-enter PIN."
+                _statusMessage.value = "Admin session timed out for security."
+            }
+        }
+    }
+
+    private fun startLockoutCooldown() {
+        lockoutTimerJob?.cancel()
+        _lockoutRemainingSeconds.value = PIN_LOCKOUT_SECONDS
+        lockoutTimerJob = viewModelScope.launch {
+            var remaining = PIN_LOCKOUT_SECONDS
+            while (remaining > 0) {
+                delay(1_000L)
+                remaining -= 1
+                _lockoutRemainingSeconds.value = remaining
+            }
+            _failedPinAttempts.value = 0
+            _pinErrorMessage.value = null
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        sessionTimerJob?.cancel()
+        lockoutTimerJob?.cancel()
     }
 
     // --- Sticker & Pack Management with Live/Hide Visibility Toggles ---

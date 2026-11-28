@@ -1,0 +1,93 @@
+name: Deploy SigmaOG Website (GitHub Pages)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  deploy-website:
+    name: Publish SigmaOG Website to GitHub Pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Bundle app meme & icon assets into website
+        run: |
+          mkdir -p docs/assets
+          cp app/src/main/res/drawable/*.jpg docs/assets/
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload website artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Update README.md with clickable Live Website & APK links
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          page_url = os.environ.get("PAGE_URL", "").strip()
+          repo = os.environ.get("REPO_SLUG", "").strip()
+          if not page_url or not repo:
+              raise SystemExit(0)
+          apk_url = f"https://github.com/{repo}/releases/latest/download/SigmaOG-WA-Stickers.apk"
+          block = (
+              "<!-- LIVE_LINKS_START -->\n"
+              "## Open Live Website & Download Android App\n\n"
+              f"[![Open Live Website](https://img.shields.io/badge/Open_Live_Website-25D366?style=for-the-badge)]({page_url}) "
+              f"[![Download Android APK](https://img.shields.io/badge/Download_Android_APK-FFB300?style=for-the-badge)]({apk_url})\n\n"
+              f"- **Live Website:** [{page_url}]({page_url})\n"
+              f"- **Direct Android APK Download:** [{apk_url}]({apk_url})\n"
+              "<!-- LIVE_LINKS_END -->"
+          )
+          with open("README.md", "r", encoding="utf-8") as f:
+              text = f.read()
+          updated = re.sub(
+              r"<!-- LIVE_LINKS_START -->.*?<!-- LIVE_LINKS_END -->",
+              block,
+              text,
+              flags=re.DOTALL,
+          )
+          if updated != text:
+              with open("README.md", "w", encoding="utf-8") as f:
+                  f.write(updated)
+          PY
+          if ! git diff --quiet README.md; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add README.md
+            git commit -m "Update README with live website and APK links [skip ci]"
+            git push
+          fi
+
+      - name: Print Live Website URL
+        run: |
+          echo "## SigmaOG WA Stickers Website Live" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Live Website URL:** ${{ steps.deployment.outputs.page_url }}" >> "$GITHUB_STEP_SUMMARY"

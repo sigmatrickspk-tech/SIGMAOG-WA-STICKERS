@@ -52,6 +52,37 @@ class StickerRepository(private val context: Context) {
                 val preOffline = pack.id == "pack_real_desi_memes" || pack.id == "pack_kya_bolti_public"
                 dao.markPackDownloaded(pack.id, preOffline, trayFile.absolutePath)
             }
+        } else {
+            // Self-heal any missing or evicted sticker WebP files so previews never render blank
+            val existingPacks = dao.getAllPacksSync()
+            for (packWithStickers in existingPacks) {
+                val pack = packWithStickers.pack
+                var firstValidFile: File? = null
+                for (sticker in packWithStickers.orderedStickers) {
+                    val currentFile = sticker.imagePath.takeIf { it.isNotBlank() }?.let(::File)
+                    val isValid = currentFile != null && currentFile.exists() && currentFile.length() > 0L
+                    if (!isValid) {
+                        val repaired = renderer.renderMemeStickerToWebP(
+                            sticker = sticker,
+                            isVoiced = pack.isVoiced,
+                            isAnimated = pack.isAnimated
+                        )
+                        dao.updateStickerImagePath(sticker.id, repaired.absolutePath)
+                        if (firstValidFile == null) firstValidFile = repaired
+                    } else if (firstValidFile == null) {
+                        firstValidFile = currentFile
+                    }
+                }
+                val trayFile = pack.trayIconPath.takeIf { it.isNotBlank() }?.let(::File)
+                if (trayFile == null || !trayFile.exists() || trayFile.length() == 0L) {
+                    val repairedTray = renderer.generateTrayIcon(
+                        packId = pack.id,
+                        sourceFile = firstValidFile,
+                        fallbackDrawableName = pack.coverDrawableName
+                    )
+                    dao.markPackDownloaded(pack.id, pack.isDownloadedOffline, repairedTray.absolutePath)
+                }
+            }
         }
 
         // Remove legacy promo and deprecated website banners if present from earlier installs
@@ -126,6 +157,85 @@ class StickerRepository(private val context: Context) {
         )
         dao.markPackDownloaded(packId, true, trayFile.absolutePath)
         dao.getPackByIdSync(packId)
+    }
+
+    suspend fun ensureStickerFileReady(sticker: StickerEntity): File = withContext(Dispatchers.IO) {
+        val current = sticker.imagePath.takeIf { it.isNotBlank() }?.let(::File)
+        if (current != null && current.exists() && current.length() > 0L) {
+            return@withContext current
+        }
+        val pack = dao.getPackByIdSync(sticker.packId)?.pack
+        val rendered = renderer.renderMemeStickerToWebP(
+            sticker = sticker,
+            isVoiced = pack?.isVoiced ?: true,
+            isAnimated = pack?.isAnimated ?: true
+        )
+        dao.updateStickerImagePath(sticker.id, rendered.absolutePath)
+        rendered
+    }
+
+    suspend fun renderEditedStickerForShare(
+        sticker: StickerEntity,
+        stickerScale: Float,
+        overlayText: String,
+        textColorHex: String,
+        textSizePx: Float,
+        textPosition: EditorTextPosition
+    ): File = withContext(Dispatchers.IO) {
+        val sharedDir = File(context.cacheDir, "shared").apply { mkdirs() }
+        val outFile = File(sharedDir, "edited_${sticker.id}_${System.currentTimeMillis()}.webp")
+        renderer.renderEditedStickerToWebP(
+            sticker = sticker,
+            outFile = outFile,
+            stickerScale = stickerScale,
+            overlayText = overlayText,
+            textColorHex = textColorHex,
+            textSizePx = textSizePx,
+            textPosition = textPosition
+        )
+    }
+
+    suspend fun saveEditedStickerToPack(
+        sourceSticker: StickerEntity,
+        stickerScale: Float,
+        overlayText: String,
+        textColorHex: String,
+        textSizePx: Float,
+        textPosition: EditorTextPosition
+    ): Pair<PackWithStickers?, StickerEntity> = withContext(Dispatchers.IO) {
+        val targetPackId = sourceSticker.packId
+        val existingStickers = dao.getStickersForPackSync(targetPackId)
+        val editedId = "edit_${UUID.randomUUID().toString().take(8)}"
+        val fileName = "$editedId.webp"
+        val outFile = renderer.getStickerFile(targetPackId, fileName)
+
+        renderer.renderEditedStickerToWebP(
+            sticker = sourceSticker,
+            outFile = outFile,
+            stickerScale = stickerScale,
+            overlayText = overlayText,
+            textColorHex = textColorHex,
+            textSizePx = textSizePx,
+            textPosition = textPosition
+        )
+
+        val cleanOverlay = overlayText.trim()
+        val newEntity = sourceSticker.copy(
+            id = editedId,
+            fileName = fileName,
+            imagePath = outFile.absolutePath,
+            captionTop = cleanOverlay.ifBlank { sourceSticker.captionTop },
+            orderIndex = existingStickers.size,
+            isPublished = true
+        )
+        dao.insertSticker(newEntity)
+
+        val currentPack = dao.getPackByIdSync(targetPackId)?.pack
+        val trayFile = renderer.generateTrayIcon(targetPackId, outFile, currentPack?.coverDrawableName.orEmpty())
+        dao.markPackDownloaded(targetPackId, true, trayFile.absolutePath)
+        val nextVer = ((currentPack?.imageDataVersion?.toIntOrNull() ?: 1) + 1).toString()
+        dao.updatePackVersion(targetPackId, nextVer)
+        dao.getPackByIdSync(targetPackId) to newEntity
     }
 
     suspend fun markAddedToWhatsApp(packId: String) = withContext(Dispatchers.IO) {

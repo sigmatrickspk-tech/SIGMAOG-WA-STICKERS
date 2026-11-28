@@ -182,6 +182,22 @@ service cloud.firestore {
         ]);
     }
 
+    function isValidFavoriteSticker(data) {
+      return data.keys().hasAll([
+          'userId', 'stickerId', 'packId', 'captionTop', 'category', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'stickerId', 'packId', 'captionTop', 'category', 'createdAt'
+        ]) &&
+        isValidString(data.userId, 1, 128) &&
+        data.userId == request.auth.uid &&
+        isValidString(data.stickerId, 1, 100) &&
+        isValidString(data.packId, 1, 100) &&
+        isValidString(data.captionTop, 0, 120) &&
+        isValidString(data.category, 0, 50) &&
+        isValidTimestamp(data.createdAt);
+    }
+
     // ===============================================================
     // COLLECTION RULES
     // ===============================================================
@@ -207,6 +223,14 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(ticketId) && isValidTicketCreate(incoming());
       allow update: if isAdmin() && isValidTicketAdminUpdate(incoming(), existing());
       allow delete: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+    }
+
+    match /favorites/{favoriteId} {
+      allow get: if isSignedIn() && isValidId(favoriteId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(favoriteId) && isValidFavoriteSticker(incoming());
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(favoriteId) && existing().userId == request.auth.uid;
     }
 
     match /admins/{adminUid} {

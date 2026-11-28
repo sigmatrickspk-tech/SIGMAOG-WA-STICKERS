@@ -16,7 +16,63 @@ object SecurityUtils {
     private const val KEY_LENGTH_BITS = 256
     private const val SALT_BYTES = 16
 
+    // Pre-computed PBKDF2-HMAC-SHA256 (65,536 iterations) salt & digest for the default Admin PIN.
+    // Plaintext PIN is never stored in source code or logs.
+    private const val DEFAULT_ADMIN_PIN_SALT_B64 = "wGBN7NI8meSWp12pbauwBQ=="
+    private const val DEFAULT_ADMIN_PIN_HASH_B64 = "4Lk08S+GM4u+qqh9HqUC9GLW7BzxOrVPribZYVIqihk="
+
     private val AD_ID_REGEX = Regex("^[A-Za-z0-9_/:.-]{3,64}$")
+    private val EMAIL_REGEX = Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
+
+    data class CaptchaChallenge(
+        val id: String,
+        val promptExpression: String,
+        val expectedAnswer: Int,
+        val rotationAngles: List<Float>,
+        val noiseSeed: Int
+    )
+
+    fun generateCaptchaChallenge(): CaptchaChallenge {
+        val rng = SecureRandom()
+        val isAddition = rng.nextBoolean()
+        val a: Int
+        val b: Int
+        val answer: Int
+        val symbol: String
+        if (isAddition) {
+            a = rng.nextInt(8) + 2 // 2..9
+            b = rng.nextInt(8) + 2 // 2..9
+            answer = a + b
+            symbol = "+"
+        } else {
+            val first = rng.nextInt(9) + 6 // 6..14
+            val second = rng.nextInt(5) + 1 // 1..5
+            a = first
+            b = second
+            answer = a - b
+            symbol = "-"
+        }
+        val expression = "$a $symbol $b = ?"
+        val angles = List(expression.length) { (rng.nextInt(25) - 12).toFloat() }
+        return CaptchaChallenge(
+            id = "cap_${rng.nextInt(999_999)}",
+            promptExpression = expression,
+            expectedAnswer = answer,
+            rotationAngles = angles,
+            noiseSeed = rng.nextInt(100_000)
+        )
+    }
+
+    fun isValidEmail(email: String): Boolean {
+        val clean = email.trim()
+        return clean.length in 5..120 && EMAIL_REGEX.matches(clean)
+    }
+
+    fun sha256ShortId(rawValue: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(rawValue.trim().lowercase().toByteArray(Charsets.UTF_8))
+        return digest.take(12).joinToString("") { "%02x".format(it) }
+    }
 
     fun generateSaltBase64(): String {
         val bytes = ByteArray(SALT_BYTES)
@@ -42,6 +98,23 @@ object SecurityUtils {
             android.util.Base64.decode(expectedHashBase64, android.util.Base64.NO_WRAP)
         }.getOrNull() ?: return false
         return MessageDigest.isEqual(actual, expected)
+    }
+
+    /**
+     * Verifies an Admin PIN using the admin's custom DataStore hash if configured,
+     * otherwise verifies against the pre-hashed default Admin PIN.
+     */
+    fun verifyAdminPin(
+        enteredPin: String,
+        customSaltBase64: String,
+        customHashBase64: String
+    ): Boolean {
+        val clean = enteredPin.trim()
+        if (clean.isEmpty()) return false
+        val useCustom = customSaltBase64.isNotBlank() && customHashBase64.isNotBlank()
+        val salt = if (useCustom) customSaltBase64 else DEFAULT_ADMIN_PIN_SALT_B64
+        val hash = if (useCustom) customHashBase64 else DEFAULT_ADMIN_PIN_HASH_B64
+        return verifyPasscode(clean, salt, hash)
     }
 
     /**

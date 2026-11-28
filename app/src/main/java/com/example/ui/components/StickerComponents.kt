@@ -35,9 +35,11 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Whatshot
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -69,7 +71,9 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import com.example.R
 import com.example.data.PackWithStickers
+import com.example.data.SeedPacksCatalog
 import com.example.data.StickerAnimationStyle
 import com.example.data.StickerEntity
 import com.example.ui.theme.CyberGold
@@ -81,12 +85,35 @@ import com.example.ui.theme.WhatsAppEmerald
 import kotlinx.coroutines.delay
 import java.io.File
 
+/**
+ * Resolves a bundled sticker drawable resource ID cleanly without reflection,
+ * falling back to the signature Sigma Boss artwork so stickers never render blank.
+ */
+fun resolveStickerDrawableResId(bgDrawableName: String): Int {
+    return when (bgDrawableName) {
+        SeedPacksCatalog.DRAWABLE_SHOCKED_BRO -> R.drawable.meme_shocked_bro_1795778955452
+        SeedPacksCatalog.DRAWABLE_SMUG_SIGMA -> R.drawable.meme_smug_sigma_1795778957265
+        SeedPacksCatalog.DRAWABLE_SAD_MOYE -> R.drawable.meme_sad_moye_1795778958472
+        SeedPacksCatalog.DRAWABLE_LAUGHING_ROAST -> R.drawable.meme_laughing_roast_1795778959721
+        SeedPacksCatalog.DRAWABLE_CHAI_UNCLE -> R.drawable.meme_chai_uncle_1795778960553
+        SeedPacksCatalog.DRAWABLE_CRICKET_HYPE -> R.drawable.meme_cricket_hype_1795778964339
+        SeedPacksCatalog.DRAWABLE_BIRYANI_BOSS -> R.drawable.meme_biryani_boss_1795778997048
+        SeedPacksCatalog.DRAWABLE_PAISA_BARBAAD -> R.drawable.meme_paisa_barbaad_1795779026934
+        "img_pack_chai_vibes_1795769906084" -> R.drawable.img_pack_chai_vibes_1795769906084
+        "img_pack_sigma_roast_1795769907118" -> R.drawable.img_pack_sigma_roast_1795769907118
+        "img_pack_street_hype_1795769905113" -> R.drawable.img_pack_street_hype_1795769905113
+        else -> R.drawable.meme_smug_sigma_1795778957265
+    }
+}
+
 @Composable
 fun StickerThumbnailTile(
     sticker: StickerEntity,
     isPlayingVoice: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isFavorited: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null
 ) {
     val animStyle = remember(sticker.animationStyle) {
         StickerAnimationStyle.fromString(sticker.animationStyle)
@@ -132,9 +159,13 @@ fun StickerThumbnailTile(
         label = "sticker_offset_y"
     )
 
-    val hasImagePath = sticker.imagePath.isNotBlank()
-    val file = remember(sticker.imagePath) { if (hasImagePath) File(sticker.imagePath) else null }
     val context = LocalContext.current
+    val fallbackResId = remember(sticker.bgDrawableName) {
+        resolveStickerDrawableResId(sticker.bgDrawableName)
+    }
+    val existingFile = remember(sticker.imagePath) {
+        sticker.imagePath.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+    }
 
     Box(
         modifier = modifier
@@ -163,37 +194,42 @@ fun StickerThumbnailTile(
             .testTag("sticker_tile_${sticker.id}"),
         contentAlignment = Alignment.Center
     ) {
-        if (file != null) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(file)
-                    .size(256)
-                    .memoryCachePolicy(CachePolicy.ENABLED)
-                    .diskCachePolicy(CachePolicy.ENABLED)
-                    .crossfade(120)
-                    .build(),
-                contentDescription = sticker.captionTop,
-                contentScale = ContentScale.Fit,
+        AsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(existingFile ?: fallbackResId)
+                .placeholder(fallbackResId)
+                .error(fallbackResId)
+                .fallback(fallbackResId)
+                .size(256)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .crossfade(120)
+                .build(),
+            contentDescription = sticker.captionTop.ifBlank { "Sticker" },
+            contentScale = if (existingFile != null) ContentScale.Fit else ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(if (existingFile != null) 3.dp else 0.dp)
+                .clip(RoundedCornerShape(14.dp))
+        )
+
+        if (onToggleFavorite != null) {
+            Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(3.dp)
-            )
-        } else {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(6.dp)
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xCC0B0E14))
+                    .clickable(onClick = onToggleFavorite)
+                    .testTag("favorite_btn_${sticker.id}"),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = sticker.emojis.split(",").firstOrNull()?.trim().orEmpty().ifBlank { "🔥" },
-                    style = MaterialTheme.typography.headlineMedium
-                )
-                Text(
-                    text = sticker.captionTop,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                Icon(
+                    imageVector = if (isFavorited) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    contentDescription = if (isFavorited) "Remove from favorites" else "Add to favorites",
+                    tint = if (isFavorited) HyperMagenta else Color.White,
+                    modifier = Modifier.size(15.dp)
                 )
             }
         }
@@ -228,7 +264,9 @@ fun StickerPackCard(
     onAddToWhatsApp: () -> Unit,
     onDownloadOffline: () -> Unit,
     onStickerTap: (StickerEntity) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    favoriteStickerIds: Set<String> = emptySet(),
+    onToggleFavorite: ((StickerEntity, String) -> Unit)? = null
 ) {
     val pack = packWithStickers.pack
     val previewStickers = remember(packWithStickers) { packWithStickers.orderedStickers.take(4) }
@@ -352,7 +390,11 @@ fun StickerPackCard(
                             sticker = sticker,
                             isPlayingVoice = playingStickerId == sticker.id,
                             onClick = { onStickerTap(sticker) },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            isFavorited = sticker.id in favoriteStickerIds,
+                            onToggleFavorite = onToggleFavorite?.let { toggle ->
+                                { toggle(sticker, pack.category) }
+                            }
                         )
                     }
                     repeat((4 - previewStickers.size).coerceAtLeast(0)) {

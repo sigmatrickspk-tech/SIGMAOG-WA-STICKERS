@@ -73,6 +73,18 @@ function validTicketPayload(uid, overrides = {}) {
   };
 }
 
+function validFavoritePayload(uid, overrides = {}) {
+  return {
+    userId: uid,
+    stickerId: 'stk_moye_1',
+    packId: 'pack_real_desi_memes',
+    captionTop: 'MOYE MOYE',
+    category: 'Memes',
+    createdAt: nowDate(),
+    ...overrides,
+  };
+}
+
 before(async () => {
   testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,
@@ -101,6 +113,8 @@ test('1. Unauthenticated users cannot read or write any collection', async () =>
   await assertFails(unauthDb.collection('sticker_packs').doc('pack_hack').set(validPackPayload('anon')));
   await assertFails(unauthDb.collection('ad_banners').doc('bnr_1').get());
   await assertFails(unauthDb.collection('support_tickets').doc('tkt_1').get());
+  await assertFails(unauthDb.collection('favorites').doc('user_1_stk_moye_1').get());
+  await assertFails(unauthDb.collection('favorites').doc('user_1_stk_moye_1').set(validFavoritePayload('user_1')));
 });
 
 test('2. Verified bootstrap admin can create, list all, toggle live/hide, and delete sticker packs', async () => {
@@ -201,4 +215,30 @@ test('7. Admin allowlist collection is read-only for self and strictly denies wr
   await assertSucceeds(userDb.collection('admins').doc('user_1').get());
   await assertFails(userDb.collection('admins').doc('user_1').set({ role: 'admin', createdAt: nowDate() }));
   await assertFails(userDb.collection('admins').doc('other_uid').get());
+});
+
+test('8. Favorites collection enforces per-user isolation, filtered queries, and strict schema validation', async () => {
+  const user1Db = testEnv.authenticatedContext('user_1', { email: 'u1@example.com', email_verified: true }).firestore(DATABASE_ID);
+  const user2Db = testEnv.authenticatedContext('user_2', { email: 'u2@example.com', email_verified: true }).firestore(DATABASE_ID);
+
+  const favRef1 = user1Db.collection('favorites').doc('user_1_stk_moye_1');
+  await assertSucceeds(favRef1.set(validFavoritePayload('user_1')));
+  await assertSucceeds(favRef1.get());
+  await assertSucceeds(user1Db.collection('favorites').where('userId', '==', 'user_1').get());
+
+  // Unfiltered list query must fail
+  await assertFails(user1Db.collection('favorites').get());
+
+  // Cross-user access, impersonation, and deletion must fail
+  await assertFails(user2Db.collection('favorites').doc('user_1_stk_moye_1').get());
+  await assertFails(user2Db.collection('favorites').doc('user_1_stk_moye_1').delete());
+  await assertFails(user2Db.collection('favorites').doc('user_2_spoof').set(validFavoritePayload('user_1')));
+
+  // Updates, ghost fields, and future timestamps must fail
+  await assertFails(favRef1.update({ category: 'Animated' }));
+  await assertFails(user1Db.collection('favorites').doc('user_1_ghost').set(validFavoritePayload('user_1', { extraField: true })));
+  await assertFails(user1Db.collection('favorites').doc('user_1_future').set(validFavoritePayload('user_1', { createdAt: new Date(Date.now() + 60_000) })));
+
+  // Owner can delete (unfavorite) their own favorite
+  await assertSucceeds(favRef1.delete());
 });

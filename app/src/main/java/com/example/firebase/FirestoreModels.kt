@@ -59,3 +59,15 @@ data class CloudSupportTicket(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class CloudFavoriteSticker(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val stickerId: String = "",
+    val packId: String = "",
+    val captionTop: String = "",
+    val category: String = "Memes",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)

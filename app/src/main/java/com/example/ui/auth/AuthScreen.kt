@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,21 +15,36 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,14 +58,22 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -59,9 +83,12 @@ import androidx.credentials.exceptions.NoCredentialException
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import com.example.data.PreferencesManager
+import com.example.security.SecurityUtils
 import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CyberGold
 import com.example.ui.theme.DangerRed
+import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.ElevatedCarbon
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.OutlineCarbon
@@ -72,11 +99,13 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlin.random.Random
 
 private const val TAG = "Auth"
 
@@ -91,6 +120,9 @@ fun Context.findActivity(): Activity? {
 
 suspend fun signOutGoogleAndFirebase(context: Context) {
     withContext(NonCancellable) {
+        runCatching {
+            PreferencesManager(context.applicationContext).clearActiveLocalUserSession()
+        }.onFailure { Log.w(TAG, "Local email session clear failed", it) }
         runCatching {
             FirebaseAuth.getInstance().signOut()
         }.onFailure { Log.w(TAG, "Firebase signOut failed", it) }
@@ -153,20 +185,30 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
+    val preferences = remember(context) { PreferencesManager(context.applicationContext) }
     val scope = rememberCoroutineScope()
 
-    var isLoading by remember { mutableStateOf(false) }
+    var isGoogleLoading by remember { mutableStateOf(false) }
+    var isEmailLoading by remember { mutableStateOf(false) }
+    var isCreateAccountMode by remember { mutableStateOf(false) }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var captchaChallenge by remember { mutableStateOf(SecurityUtils.generateCaptchaChallenge()) }
+    var captchaInput by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    // Defer silent auto-sign-in until after MainActivity finishes its initial SurfaceSyncGroup frame
+    val anyLoading = isGoogleLoading || isEmailLoading
+
+    // Defer silent Google auto-sign-in until after MainActivity finishes its initial SurfaceSyncGroup frame
     LaunchedEffect(activity) {
         if (activity != null && FirebaseAuth.getInstance().currentUser == null) {
             withFrameNanos { }
             delay(450L)
             if (FirebaseAuth.getInstance().currentUser == null) {
-                isLoading = true
+                isGoogleLoading = true
                 val result = signInWithGoogleCredentialManager(activity, silentAuto = true)
-                isLoading = false
+                isGoogleLoading = false
                 result.exceptionOrNull()?.let { err ->
                     if (err !is NoCredentialException && err !is GetCredentialCancellationException) {
                         Log.w(TAG, "Silent auto sign-in skipped: ${err.message}")
@@ -184,27 +226,30 @@ fun AuthScreen(
                     colors = listOf(Color(0xFF0A141A), ObsidianBg, Color(0xFF070A10))
                 )
             )
-            .padding(24.dp),
+            .safeDrawingPadding()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 20.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 440.dp),
+                .widthIn(max = 460.dp),
             shape = RoundedCornerShape(28.dp),
             color = CarbonSurface,
             border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.45f)),
             tonalElevation = 8.dp
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier.padding(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(92.dp)
-                        .clip(RoundedCornerShape(24.dp))
+                        .size(80.dp)
+                        .clip(RoundedCornerShape(22.dp))
                         .background(ElevatedCarbon)
                 ) {
                     AsyncImage(
@@ -225,42 +270,186 @@ fun AuthScreen(
                 ) {
                     Text(
                         text = "SigmaOG WA Stickers",
-                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                         color = Color.White,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Real Memes • Real SFX Audio • Live Animations • 1-Click WhatsApp Packs",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "Real Memes • Real SFX Audio • 1-Click WhatsApp Packs",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
                 }
 
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                // Primary Google Sign-In Button (Cloud Firestore + Favorites Sync)
+                Button(
+                    onClick = {
+                        if (activity == null || anyLoading) return@Button
+                        errorMessage = null
+                        isGoogleLoading = true
+                        scope.launch {
+                            val result = signInWithGoogleCredentialManager(activity, silentAuto = false)
+                            isGoogleLoading = false
+                            result.exceptionOrNull()?.let { err ->
+                                if (err !is GetCredentialCancellationException) {
+                                    errorMessage = if (err is NoCredentialException) {
+                                        "No Google account found on this device. Sign in below using Email & Password + CAPTCHA."
+                                    } else {
+                                        err.localizedMessage?.takeIf { it.isNotBlank() && !it.equals("Unknown error", ignoreCase = true) }
+                                            ?: "Google Sign-In is unavailable right now. Use Email & Password + CAPTCHA below."
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    enabled = !anyLoading && activity != null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("google_sign_in_btn"),
                     shape = RoundedCornerShape(16.dp),
-                    color = ElevatedCarbon,
-                    border = BorderStroke(1.dp, OutlineCarbon)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = WhatsAppEmerald,
+                        contentColor = Color(0xFF04210F)
+                    )
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        AuthFeatureRow(
-                            icon = Icons.Default.CloudDone,
-                            text = "Cloud-synced sticker packs, ad banners & support desk"
+                    if (isGoogleLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = Color(0xFF04210F)
                         )
-                        AuthFeatureRow(
-                            icon = Icons.Default.AutoAwesome,
-                            text = "AI Sticker Studio, real internet memes & custom audio"
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("Signing in with Google...", style = MaterialTheme.typography.labelLarge)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.VerifiedUser,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
                         )
-                        AuthFeatureRow(
-                            icon = Icons.Default.VerifiedUser,
-                            text = "Verified Google account security for Admin Panel controls"
-                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Sign in with Google", style = MaterialTheme.typography.labelLarge)
                     }
                 }
+
+                // Divider between Google Sign-In and Email + Password + CAPTCHA
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = OutlineCarbon)
+                    Text(
+                        text = "OR EMAIL & PASSWORD",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = OutlineCarbon)
+                }
+
+                // Sign In / Create Account Toggle (No OTP needed)
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    val modes = listOf("Email Login", "Create Account")
+                    modes.forEachIndexed { index, label ->
+                        val selected = (index == 1) == isCreateAccountMode
+                        SegmentedButton(
+                            selected = selected,
+                            onClick = {
+                                isCreateAccountMode = (index == 1)
+                                errorMessage = null
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index, modes.size),
+                            modifier = Modifier.testTag(if (index == 0) "auth_mode_login" else "auth_mode_signup"),
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = CyberGold,
+                                activeContentColor = Color(0xFF1A1200),
+                                inactiveContainerColor = ElevatedCarbon,
+                                inactiveContentColor = Color.White
+                            )
+                        ) {
+                            Text(label, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = {
+                        email = it
+                        errorMessage = null
+                    },
+                    label = { Text("Email Address") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Email,
+                            contentDescription = null,
+                            tint = ElectricCyan
+                        )
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Email,
+                        imeAction = ImeAction.Next
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("email_auth_input"),
+                    shape = RoundedCornerShape(14.dp)
+                )
+
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = {
+                        password = it
+                        errorMessage = null
+                    },
+                    label = { Text("Password (min 6 chars)") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = CyberGold
+                        )
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                            )
+                        }
+                    },
+                    visualTransformation = if (passwordVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Next
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("password_auth_input"),
+                    shape = RoundedCornerShape(14.dp)
+                )
+
+                // Little Interactive Visual CAPTCHA (No OTP needed!)
+                CaptchaChallengeCard(
+                    challenge = captchaChallenge,
+                    answerInput = captchaInput,
+                    onAnswerChange = {
+                        captchaInput = it.filter { ch -> ch.isDigit() || ch == '-' }.take(4)
+                        errorMessage = null
+                    },
+                    onRefresh = {
+                        captchaChallenge = SecurityUtils.generateCaptchaChallenge()
+                        captchaInput = ""
+                        errorMessage = null
+                    }
+                )
 
                 errorMessage?.let { msg ->
                     Surface(
@@ -278,74 +467,252 @@ fun AuthScreen(
                     }
                 }
 
-                Button(
+                OutlinedButton(
                     onClick = {
-                        if (activity == null || isLoading) return@Button
+                        if (anyLoading) return@OutlinedButton
+                        val cleanEmail = email.trim().lowercase()
+                        val cleanPassword = password
+                        val parsedAnswer = captchaInput.trim().toIntOrNull()
+
+                        when {
+                            !SecurityUtils.isValidEmail(cleanEmail) -> {
+                                errorMessage = "Please enter a valid email address."
+                                return@OutlinedButton
+                            }
+                            cleanPassword.length < 6 -> {
+                                errorMessage = "Password must be at least 6 characters."
+                                return@OutlinedButton
+                            }
+                            parsedAnswer == null || parsedAnswer != captchaChallenge.expectedAnswer -> {
+                                errorMessage = "Wrong CAPTCHA answer. Solve the new quick check below."
+                                captchaChallenge = SecurityUtils.generateCaptchaChallenge()
+                                captchaInput = ""
+                                return@OutlinedButton
+                            }
+                        }
+
                         errorMessage = null
-                        isLoading = true
+                        isEmailLoading = true
                         scope.launch {
-                            val result = signInWithGoogleCredentialManager(activity, silentAuto = false)
-                            isLoading = false
-                            result.exceptionOrNull()?.let { err ->
-                                if (err !is GetCredentialCancellationException) {
-                                    errorMessage = err.localizedMessage ?: "Google Sign-In failed. Please retry."
+                            try {
+                                val existingCreds = preferences.getLocalAccountCredentials(cleanEmail)
+                                if (isCreateAccountMode) {
+                                    if (existingCreds != null) {
+                                        errorMessage = "An account with this email already exists. Switch to Email Login."
+                                        captchaChallenge = SecurityUtils.generateCaptchaChallenge()
+                                        captchaInput = ""
+                                    } else {
+                                        val (salt, hash) = withContext(Dispatchers.Default) {
+                                            val s = SecurityUtils.generateSaltBase64()
+                                            val h = SecurityUtils.hashPasscode(cleanPassword, s)
+                                            s to h
+                                        }
+                                        preferences.registerLocalEmailAccount(cleanEmail, salt, hash)
+                                    }
+                                } else {
+                                    if (existingCreds == null) {
+                                        errorMessage = "Account not found. Tap 'Create Account' above to sign up instantly (no OTP needed)."
+                                        captchaChallenge = SecurityUtils.generateCaptchaChallenge()
+                                        captchaInput = ""
+                                    } else {
+                                        val verified = withContext(Dispatchers.Default) {
+                                            SecurityUtils.verifyPasscode(
+                                                passcode = cleanPassword,
+                                                saltBase64 = existingCreds.first,
+                                                expectedHashBase64 = existingCreds.second
+                                            )
+                                        }
+                                        if (verified) {
+                                            preferences.setActiveLocalUserEmail(cleanEmail)
+                                        } else {
+                                            errorMessage = "Incorrect password. Please retry and solve the new CAPTCHA."
+                                            captchaChallenge = SecurityUtils.generateCaptchaChallenge()
+                                            captchaInput = ""
+                                        }
+                                    }
                                 }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Email auth failed", e)
+                                errorMessage = "Could not complete email sign-in. Please retry."
+                            } finally {
+                                isEmailLoading = false
                             }
                         }
                     },
-                    enabled = !isLoading && activity != null,
+                    enabled = !anyLoading,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("google_sign_in_btn"),
+                        .height(50.dp)
+                        .testTag("email_sign_in_submit_btn"),
                     shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = WhatsAppEmerald,
-                        contentColor = Color(0xFF04210F)
+                    border = BorderStroke(1.5.dp, CyberGold),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = CyberGold.copy(alpha = 0.14f),
+                        contentColor = CyberGold
                     )
                 ) {
-                    if (isLoading) {
+                    if (isEmailLoading) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = Color(0xFF04210F)
+                            color = CyberGold
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text("Signing in...", style = MaterialTheme.typography.labelLarge)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Verifying...", style = MaterialTheme.typography.labelLarge)
                     } else {
                         Icon(
-                            imageVector = Icons.Default.Lock,
+                            imageVector = Icons.Default.Security,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Sign in with Google", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = if (isCreateAccountMode) "Verify CAPTCHA & Create Account" else "Verify CAPTCHA & Login",
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
                 }
+
+                Text(
+                    text = "No OTP required • Passwords are salted & hashed locally with PBKDF2-HMAC-SHA256",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
             }
         }
     }
 }
 
 @Composable
-private fun AuthFeatureRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    text: String
+private fun CaptchaChallengeCard(
+    challenge: SecurityUtils.CaptchaChallenge,
+    answerInput: String,
+    onAnswerChange: (String) -> Unit,
+    onRefresh: () -> Unit
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("captcha_card"),
+        shape = RoundedCornerShape(16.dp),
+        color = ElevatedCarbon,
+        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.45f))
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = WhatsAppEmerald,
-            modifier = Modifier.size(18.dp)
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.White
-        )
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Security,
+                        contentDescription = null,
+                        tint = ElectricCyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Quick Human Check (No OTP)",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = ElectricCyan
+                    )
+                }
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("captcha_refresh_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Generate new CAPTCHA",
+                        tint = CyberGold,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Distorted visual CAPTCHA canvas box
+                Box(
+                    modifier = Modifier
+                        .weight(0.56f)
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color(0xFF101926), Color(0xFF1A1424), Color(0xFF0E1D1B))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val rng = Random(challenge.noiseSeed)
+                        repeat(6) {
+                            drawLine(
+                                color = Color(0x4400E5FF),
+                                start = Offset(rng.nextFloat() * size.width, rng.nextFloat() * size.height),
+                                end = Offset(rng.nextFloat() * size.width, rng.nextFloat() * size.height),
+                                strokeWidth = 1.5f
+                            )
+                        }
+                        repeat(18) {
+                            drawCircle(
+                                color = Color(0x44FFB300),
+                                radius = 1.8f,
+                                center = Offset(rng.nextFloat() * size.width, rng.nextFloat() * size.height)
+                            )
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        challenge.promptExpression.forEachIndexed { idx, ch ->
+                            val angle = challenge.rotationAngles.getOrElse(idx) { 0f }
+                            Text(
+                                text = ch.toString(),
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 21.sp
+                                ),
+                                color = if (ch.isDigit()) CyberGold else WhatsAppEmerald,
+                                modifier = Modifier.graphicsLayer { rotationZ = angle }
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = answerInput,
+                    onValueChange = onAnswerChange,
+                    label = { Text("Answer") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done
+                    ),
+                    modifier = Modifier
+                        .weight(0.44f)
+                        .testTag("captcha_answer_input"),
+                    shape = RoundedCornerShape(12.dp)
+                )
+            }
+        }
     }
 }

@@ -515,7 +515,15 @@ fun AiStudioScreen(
                                     .size(220.dp)
                                     .clip(clipShape)
                                     .border(5.dp, borderColor, clipShape)
-                                    .background(ElevatedCarbon),
+                                    .background(ElevatedCarbon)
+                                    .clickable {
+                                        onPreviewVoice(
+                                            voiceScript,
+                                            recordedVoicePath.orEmpty(),
+                                            selectedSoundEffect.key
+                                        )
+                                    }
+                                    .testTag("studio_live_preview_box"),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Image(
@@ -551,6 +559,12 @@ fun AiStudioScreen(
                                     )
                                 }
                             }
+                            Text(
+                                text = "Tap sticker preview to test ${selectedSoundEffect.displayName} & voice",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CyberGold,
+                                textAlign = TextAlign.Center
+                            )
                         } else if (aiImageState !is AiImageGenUiState.Loading) {
                             Box(
                                 modifier = Modifier

@@ -69,10 +69,12 @@ fun LibraryScreen(
     offlineBytes: Long,
     downloadProgressMap: Map<String, Float>,
     playingStickerId: String?,
+    favoriteStickerIds: Set<String>,
     onOpenPack: (String) -> Unit,
     onAddToWhatsApp: (PackWithStickers) -> Unit,
     onDownloadOffline: (String) -> Unit,
     onStickerTap: (StickerEntity) -> Unit,
+    onToggleFavorite: (StickerEntity, String) -> Unit,
     onCreatePack: (String, String) -> Unit,
     onDeletePack: (String) -> Unit,
     onGoToStudio: () -> Unit,
@@ -277,7 +279,9 @@ fun LibraryScreen(
                             onOpenPack = { onOpenPack(pws.pack.id) },
                             onAddToWhatsApp = { onAddToWhatsApp(pws) },
                             onDownloadOffline = { onDownloadOffline(pws.pack.id) },
-                            onStickerTap = onStickerTap
+                            onStickerTap = onStickerTap,
+                            favoriteStickerIds = favoriteStickerIds,
+                            onToggleFavorite = onToggleFavorite
                         )
                         if (pws.pack.isUserCreated) {
                             IconButton(

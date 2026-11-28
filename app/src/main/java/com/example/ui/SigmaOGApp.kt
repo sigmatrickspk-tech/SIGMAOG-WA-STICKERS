@@ -55,11 +55,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.data.StickerEntity
+import com.example.data.AppSettings
+import com.example.data.PreferencesManager
+import com.example.data.RealInternetMeme
+import com.example.data.SeedPacksCatalog
 import com.example.data.TicketStatus
+import com.example.security.SecurityUtils
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.signOutGoogleAndFirebase
-import com.example.ui.components.InteractiveStickerDialog
+import com.example.ui.components.RealMemePreviewDialog
+import com.example.ui.components.StickerEditorDialog
+import com.example.ui.components.StickerPreviewDialog
 import com.example.ui.screens.AdminPanelScreen
 import com.example.ui.screens.AiStudioScreen
 import com.example.ui.screens.DiscoverScreen
@@ -88,30 +94,41 @@ enum class AppDestination(
 }
 
 /**
- * Auth-gated root container. Gates Firestore-backed UI behind Google Sign-In via
- * Credential Manager and isolates ViewModel state per signed-in UID using key(uid).
+ * Auth-gated root container. Supports Google Sign-In (Credential Manager + Firebase Auth)
+ * as well as Email & Password + CAPTCHA sessions, isolating ViewModel state per UID using key(uid).
  */
 @Composable
 fun SigmaOGApp() {
+    val context = LocalContext.current
     val auth = remember { FirebaseAuth.getInstance() }
-    var currentUid by remember { mutableStateOf(auth.currentUser?.uid) }
+    val preferences = remember(context) { PreferencesManager(context.applicationContext) }
+    var firebaseUid by remember { mutableStateOf(auth.currentUser?.uid) }
+    val appSettings by preferences.settingsFlow.collectAsStateWithLifecycle(initialValue = AppSettings())
 
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-            currentUid = firebaseAuth.currentUser?.uid
+            firebaseUid = firebaseAuth.currentUser?.uid
         }
         auth.addAuthStateListener(listener)
         onDispose { auth.removeAuthStateListener(listener) }
     }
 
-    val uid = currentUid
-    if (uid == null) {
+    val activeUid = remember(firebaseUid, appSettings.activeLocalUserEmail) {
+        when {
+            !firebaseUid.isNullOrBlank() -> firebaseUid
+            appSettings.activeLocalUserEmail.isNotBlank() ->
+                "local_${SecurityUtils.sha256ShortId(appSettings.activeLocalUserEmail)}"
+            else -> null
+        }
+    }
+
+    if (activeUid == null) {
         AuthScreen()
     } else {
-        key(uid) {
+        key(activeUid) {
             AuthenticatedSigmaOGApp(
-                uid = uid,
-                viewModel = viewModel(key = "main_$uid")
+                uid = activeUid,
+                viewModel = viewModel(key = "main_$activeUid")
             )
         }
     }
@@ -128,6 +145,9 @@ private fun AuthenticatedSigmaOGApp(
 
     val publishedPacks by viewModel.publishedPacks.collectAsStateWithLifecycle()
     val filteredPacks by viewModel.filteredPacks.collectAsStateWithLifecycle()
+    val filteredStickers by viewModel.filteredStickers.collectAsStateWithLifecycle()
+    val recentlyUsedStickers by viewModel.recentlyUsedStickers.collectAsStateWithLifecycle()
+    val favoriteStickerIds by viewModel.favoriteStickerIds.collectAsStateWithLifecycle()
     val activeBanners by viewModel.activeBanners.collectAsStateWithLifecycle()
     val realInternetMemes by viewModel.realInternetMemes.collectAsStateWithLifecycle()
     val isLoadingRealMemes by viewModel.isLoadingRealMemes.collectAsStateWithLifecycle()
@@ -137,6 +157,7 @@ private fun AuthenticatedSigmaOGApp(
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val downloadProgressMap by viewModel.downloadProgressMap.collectAsStateWithLifecycle()
+    val stickerOfflineProgressMap by viewModel.stickerOfflineProgressMap.collectAsStateWithLifecycle()
     val offlineBytes by viewModel.offlineBytes.collectAsStateWithLifecycle()
     val aiImageState by viewModel.aiImageState.collectAsStateWithLifecycle()
     val vinglishIdeasState by viewModel.vinglishIdeasState.collectAsStateWithLifecycle()
@@ -152,7 +173,9 @@ private fun AuthenticatedSigmaOGApp(
     var openPackId by rememberSaveable(uid) { mutableStateOf<String?>(null) }
     var showHelpSupport by rememberSaveable(uid) { mutableStateOf(false) }
     var showAdminPanel by rememberSaveable(uid) { mutableStateOf(false) }
-    var previewSticker by remember { mutableStateOf<StickerEntity?>(null) }
+    var previewStickerId by rememberSaveable(uid) { mutableStateOf<String?>(null) }
+    var editingStickerId by rememberSaveable(uid) { mutableStateOf<String?>(null) }
+    var previewRealMeme by remember { mutableStateOf<RealInternetMeme?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -172,15 +195,107 @@ private fun AuthenticatedSigmaOGApp(
         publishedPacks.firstOrNull { it.pack.id == openPackId }
     }
 
-    // Interactive WhatsApp-style animated + real SFX voiced sticker preview dialog
-    previewSticker?.let { sticker ->
-        InteractiveStickerDialog(
+    val featuredSticker = remember(publishedPacks) {
+        publishedPacks
+            .asSequence()
+            .flatMap { it.orderedStickers.asSequence() }
+            .firstOrNull { it.bgDrawableName == SeedPacksCatalog.DRAWABLE_SMUG_SIGMA }
+            ?: publishedPacks.firstOrNull()?.orderedStickers?.firstOrNull()
+    }
+
+    val resolvedPreview = remember(previewStickerId, publishedPacks) {
+        val id = previewStickerId ?: return@remember null
+        for (pws in publishedPacks) {
+            val match = pws.orderedStickers.firstOrNull { it.id == id }
+            if (match != null) return@remember match to pws
+        }
+        null
+    }
+
+    val resolvedEditing = remember(editingStickerId, publishedPacks) {
+        val id = editingStickerId ?: return@remember null
+        for (pws in publishedPacks) {
+            val match = pws.orderedStickers.firstOrNull { it.id == id }
+            if (match != null) return@remember match to pws
+        }
+        null
+    }
+
+    // Full-size StickerPreviewDialog with smooth entrance/exit animation, Edit Sticker, Share, & Add to WhatsApp
+    resolvedPreview?.let { (sticker, parentPack) ->
+        StickerPreviewDialog(
             sticker = sticker,
+            packName = parentPack.pack.name,
+            isFavorited = sticker.id in favoriteStickerIds,
+            isSavedOffline = parentPack.pack.isDownloadedOffline,
+            offlineDownloadProgress = stickerOfflineProgressMap[sticker.id],
             isPlayingVoice = playingStickerId == sticker.id,
+            onToggleFavorite = {
+                viewModel.toggleFavoriteSticker(sticker, parentPack.pack.category)
+            },
+            onSaveOffline = {
+                viewModel.saveStickerOffline(sticker)
+            },
+            onAddToWhatsApp = {
+                viewModel.recordRecentStickerInteraction(sticker.id)
+                viewModel.addPackToWhatsApp(parentPack)
+            },
+            onEditSticker = {
+                editingStickerId = sticker.id
+            },
             onPlayVoice = { viewModel.playStickerVoice(sticker) },
             onStopVoice = { viewModel.stopVoice() },
             onShareSticker = { includeVoice -> viewModel.shareSticker(sticker, includeVoice) },
-            onDismiss = { previewSticker = null }
+            onDismiss = { previewStickerId = null }
+        )
+    }
+
+    // Basic Sticker Canvas Editor (add text / resize sticker before exporting to WhatsApp or sharing)
+    resolvedEditing?.let { (sticker, parentPack) ->
+        StickerEditorDialog(
+            sticker = sticker,
+            packName = parentPack.pack.name,
+            onExportToWhatsApp = { scale, text, colorHex, textSizePx, textPosition, onDone ->
+                viewModel.exportEditedStickerToWhatsApp(
+                    sticker = sticker,
+                    stickerScale = scale,
+                    overlayText = text,
+                    textColorHex = colorHex,
+                    textSizePx = textSizePx,
+                    textPosition = textPosition,
+                    onComplete = onDone
+                )
+            },
+            onShareEdited = { scale, text, colorHex, textSizePx, textPosition, onDone ->
+                viewModel.shareEditedSticker(
+                    sticker = sticker,
+                    stickerScale = scale,
+                    overlayText = text,
+                    textColorHex = colorHex,
+                    textSizePx = textSizePx,
+                    textPosition = textPosition,
+                    onComplete = onDone
+                )
+            },
+            onDismiss = { editingStickerId = null }
+        )
+    }
+
+    // Full-size Live Real Internet Meme preview dialog
+    previewRealMeme?.let { meme ->
+        RealMemePreviewDialog(
+            meme = meme,
+            isPlayingAudio = playingStickerId == "sfx_preview_${meme.suggestedSfx.key}",
+            isSaving = savingMemeId == meme.id,
+            onPlayAudio = { viewModel.previewRealMemeAudio(meme) },
+            onStopAudio = { viewModel.stopVoice() },
+            onSaveAsSticker = {
+                viewModel.saveRealInternetMemeAsSticker(meme) { savedPackId ->
+                    previewRealMeme = null
+                    openPackId = savedPackId
+                }
+            },
+            onDismiss = { previewRealMeme = null }
         )
     }
 
@@ -190,10 +305,14 @@ private fun AuthenticatedSigmaOGApp(
         AdminPanelScreen(
             adminViewModel = adminViewModel,
             onSignOut = {
+                adminViewModel.requestSessionOut("Signed out of account.")
                 showAdminPanel = false
                 scope.launch { signOutGoogleAndFirebase(context) }
             },
-            onBack = { showAdminPanel = false }
+            onBack = {
+                adminViewModel.requestSessionOut("Admin session closed. Enter PIN to reopen.")
+                showAdminPanel = false
+            }
         )
         return
     }
@@ -218,10 +337,15 @@ private fun AuthenticatedSigmaOGApp(
             packWithStickers = openPack,
             downloadProgress = downloadProgressMap[openPack.pack.id],
             playingStickerId = playingStickerId,
+            favoriteStickerIds = favoriteStickerIds,
             onBack = { openPackId = null },
             onAddToWhatsApp = { viewModel.addPackToWhatsApp(openPack) },
             onDownloadOffline = { viewModel.downloadPackOffline(openPack.pack.id) },
-            onStickerTap = { sticker -> previewSticker = sticker },
+            onStickerTap = { sticker ->
+                viewModel.recordRecentStickerInteraction(sticker.id)
+                previewStickerId = sticker.id
+            },
+            onToggleFavorite = viewModel::toggleFavoriteSticker,
             onDeleteSticker = { sticker -> viewModel.deleteSticker(sticker) },
             onAddMoreInStudio = {
                 openPackId = null
@@ -359,6 +483,10 @@ private fun AuthenticatedSigmaOGApp(
                     when (currentDestination) {
                         AppDestination.DISCOVER -> DiscoverScreen(
                             packs = filteredPacks,
+                            filteredStickers = filteredStickers,
+                            recentlyUsedStickers = recentlyUsedStickers,
+                            featuredSticker = featuredSticker,
+                            favoriteStickerIds = favoriteStickerIds,
                             activeBanners = activeBanners,
                             realInternetMemes = realInternetMemes,
                             isLoadingRealMemes = isLoadingRealMemes,
@@ -370,6 +498,7 @@ private fun AuthenticatedSigmaOGApp(
                             playingStickerId = playingStickerId,
                             onBannerClick = { url -> viewModel.openBannerUrl(url) },
                             onRefreshRealMemes = viewModel::refreshRealInternetMemes,
+                            onPreviewRealMeme = { meme -> previewRealMeme = meme },
                             onPreviewRealMemeAudio = viewModel::previewRealMemeAudio,
                             onSaveRealMemeAsSticker = { meme ->
                                 viewModel.saveRealInternetMemeAsSticker(meme)
@@ -379,7 +508,11 @@ private fun AuthenticatedSigmaOGApp(
                             onOpenPack = { openPackId = it },
                             onAddToWhatsApp = viewModel::addPackToWhatsApp,
                             onDownloadOffline = viewModel::downloadPackOffline,
-                            onStickerTap = { previewSticker = it },
+                            onStickerTap = {
+                                viewModel.recordRecentStickerInteraction(it.id)
+                                previewStickerId = it.id
+                            },
+                            onToggleFavorite = viewModel::toggleFavoriteSticker,
                             onNavigateToStudio = { currentDestination = AppDestination.STUDIO },
                             onNavigateToTrends = { currentDestination = AppDestination.TRENDS }
                         )
@@ -433,12 +566,17 @@ private fun AuthenticatedSigmaOGApp(
                             trendScanState = trendScanState,
                             downloadProgressMap = downloadProgressMap,
                             playingStickerId = playingStickerId,
+                            favoriteStickerIds = favoriteStickerIds,
                             onToggleAutoSync = viewModel::toggleAutoTrendSync,
                             onScanNow = viewModel::scanViralTrendsNow,
                             onOpenPack = { openPackId = it },
                             onAddToWhatsApp = viewModel::addPackToWhatsApp,
                             onDownloadOffline = viewModel::downloadPackOffline,
-                            onStickerTap = { previewSticker = it }
+                            onStickerTap = {
+                                viewModel.recordRecentStickerInteraction(it.id)
+                                previewStickerId = it.id
+                            },
+                            onToggleFavorite = viewModel::toggleFavoriteSticker
                         )
 
                         AppDestination.LIBRARY -> LibraryScreen(
@@ -447,10 +585,15 @@ private fun AuthenticatedSigmaOGApp(
                             offlineBytes = offlineBytes,
                             downloadProgressMap = downloadProgressMap,
                             playingStickerId = playingStickerId,
+                            favoriteStickerIds = favoriteStickerIds,
                             onOpenPack = { openPackId = it },
                             onAddToWhatsApp = viewModel::addPackToWhatsApp,
                             onDownloadOffline = viewModel::downloadPackOffline,
-                            onStickerTap = { previewSticker = it },
+                            onStickerTap = {
+                                viewModel.recordRecentStickerInteraction(it.id)
+                                previewStickerId = it.id
+                            },
+                            onToggleFavorite = viewModel::toggleFavoriteSticker,
                             onCreatePack = viewModel::createNewCustomPack,
                             onDeletePack = viewModel::deletePack,
                             onGoToStudio = { currentDestination = AppDestination.STUDIO }

@@ -28,6 +28,12 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
+enum class EditorTextPosition(val label: String) {
+    TOP("Top"),
+    CENTER("Center"),
+    BOTTOM("Bottom")
+}
+
 /**
  * Generates authentic WhatsApp-compliant 512x512 WebP (<100KB) stickers
  * and 96x96 PNG (<50KB) tray icons for offline storage & StickerContentProvider export.
@@ -97,6 +103,74 @@ class StickerAssetRenderer(private val context: Context) {
         )
         writeWhatsAppWebP(composed, outFile)
         composed.recycle()
+        return outFile
+    }
+
+    /**
+     * Renders an edited copy of an existing sticker with custom resize scale (0.55f..1.45f)
+     * and custom bold outlined overlay text before exporting to WhatsApp or sharing.
+     */
+    fun renderEditedStickerToWebP(
+        sticker: StickerEntity,
+        outFile: File,
+        stickerScale: Float = 1f,
+        overlayText: String = "",
+        textColorHex: String = "#FFFFFF",
+        textSizePx: Float = 52f,
+        textPosition: EditorTextPosition = EditorTextPosition.BOTTOM
+    ): File {
+        val clampedScale = stickerScale.coerceIn(0.55f, 1.45f)
+        val sourceBitmap: Bitmap = run {
+            val existing = sticker.imagePath.takeIf { it.isNotBlank() }?.let(::File)
+                ?.takeIf { it.exists() && it.length() > 0L }
+            val decodedFile = existing?.let { runCatching { BitmapFactory.decodeFile(it.absolutePath) }.getOrNull() }
+            decodedFile
+                ?: sticker.bgDrawableName.takeIf { it.isNotBlank() }?.let { decodeBundledDrawable(it) }
+                ?: createMemeStickerBitmap(sticker, isVoiced = false, isAnimated = false)
+        }
+
+        val out = Bitmap.createBitmap(STICKER_SIZE, STICKER_SIZE, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+
+        val baseSide = (STICKER_SIZE * 0.92f * clampedScale).toInt().coerceAtLeast(120)
+        val cropped = centerCropBitmap(sourceBitmap, baseSide, baseSide)
+        val left = (STICKER_SIZE - baseSide) / 2f
+        val top = (STICKER_SIZE - baseSide) / 2f
+
+        val clipRect = RectF(left, top, left + baseSide, top + baseSide)
+        val clipPath = Path().apply {
+            addRoundRect(clipRect, baseSide * 0.14f, baseSide * 0.14f, Path.Direction.CW)
+        }
+        canvas.save()
+        canvas.clipPath(clipPath)
+        canvas.drawBitmap(cropped, left, top, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        canvas.restore()
+
+        cropped.recycle()
+        sourceBitmap.recycle()
+
+        val cleanText = overlayText.trim()
+        if (cleanText.isNotEmpty()) {
+            val fillColor = runCatching { Color.parseColor(textColorHex) }.getOrDefault(Color.WHITE)
+            val clampedTextSize = textSizePx.coerceIn(28f, 84f)
+            val textY = when (textPosition) {
+                EditorTextPosition.TOP -> 36f
+                EditorTextPosition.CENTER -> (STICKER_SIZE / 2f) - clampedTextSize
+                EditorTextPosition.BOTTOM -> STICKER_SIZE - (clampedTextSize * 2.25f).coerceAtLeast(118f)
+            }
+            drawOutlinedMemeText(
+                canvas = canvas,
+                text = cleanText.uppercase(),
+                x = 32f,
+                y = textY.coerceIn(24f, STICKER_SIZE - 88f),
+                width = STICKER_SIZE - 64,
+                fillColor = fillColor,
+                textSizePx = clampedTextSize
+            )
+        }
+
+        writeWhatsAppWebP(out, outFile)
+        out.recycle()
         return outFile
     }
 

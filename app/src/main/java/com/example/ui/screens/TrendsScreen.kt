@@ -65,12 +65,14 @@ fun TrendsScreen(
     trendScanState: TrendScanUiState,
     downloadProgressMap: Map<String, Float>,
     playingStickerId: String?,
+    favoriteStickerIds: Set<String>,
     onToggleAutoSync: (Boolean) -> Unit,
     onScanNow: () -> Unit,
     onOpenPack: (String) -> Unit,
     onAddToWhatsApp: (PackWithStickers) -> Unit,
     onDownloadOffline: (String) -> Unit,
     onStickerTap: (StickerEntity) -> Unit,
+    onToggleFavorite: (StickerEntity, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val trendingPacks = remember(packs) {
@@ -250,7 +252,9 @@ fun TrendsScreen(
                     onOpenPack = { onOpenPack(pws.pack.id) },
                     onAddToWhatsApp = { onAddToWhatsApp(pws) },
                     onDownloadOffline = { onDownloadOffline(pws.pack.id) },
-                    onStickerTap = onStickerTap
+                    onStickerTap = onStickerTap,
+                    favoriteStickerIds = favoriteStickerIds,
+                    onToggleFavorite = onToggleFavorite
                 )
             }
         }

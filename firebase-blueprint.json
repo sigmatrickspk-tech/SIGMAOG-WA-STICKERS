@@ -233,6 +233,46 @@
         "role",
         "createdAt"
       ]
+    },
+    "CloudFavoriteSticker": {
+      "title": "CloudFavoriteSticker",
+      "description": "Per-user favorited sticker record synced across devices via Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who favorited the sticker."
+        },
+        "stickerId": {
+          "type": "string",
+          "description": "Unique identifier of the favorited sticker."
+        },
+        "packId": {
+          "type": "string",
+          "description": "Identifier of the sticker pack containing this sticker."
+        },
+        "captionTop": {
+          "type": "string",
+          "description": "Top caption or title of the favorited sticker."
+        },
+        "category": {
+          "type": "string",
+          "description": "Category label such as Memes, Trending, or Animated."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp() when favorited."
+        }
+      },
+      "required": [
+        "userId",
+        "stickerId",
+        "packId",
+        "captionTop",
+        "category",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -253,6 +293,12 @@
         "$ref": "#/entities/CloudSupportTicket"
       },
       "description": "Per-user support tickets readable by the owner and manageable by verified admins."
+    },
+    "/favorites/{favoriteId}": {
+      "schema": {
+        "$ref": "#/entities/CloudFavoriteSticker"
+      },
+      "description": "Per-user favorited stickers strictly isolated to the owning userId."
     },
     "/admins/{adminUid}": {
       "schema": {

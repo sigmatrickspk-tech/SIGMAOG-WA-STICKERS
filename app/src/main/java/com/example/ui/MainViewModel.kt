@@ -29,6 +29,7 @@ import com.example.whatsapp.WhatsAppExportResult
 import com.example.whatsapp.WhatsAppExporter
 import com.example.worker.TrendWorkScheduler
 import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -48,12 +49,12 @@ import kotlinx.coroutines.withContext
 private const val TAG = "SigmaOGViewModel"
 
 enum class DiscoverFilter(val label: String) {
-    ALL("All Packs"),
-    REAL_MEMES("Real Memes"),
-    VOICED("Real SFX + Voice"),
+    ALL("All"),
+    TRENDING("Trending"),
     ANIMATED("Animated"),
-    DESI_MEMES("Desi Vinglish"),
-    TRENDING("Viral Trends"),
+    MEMES("Memes"),
+    VOICED("Voiced"),
+    FAVORITES("Favorites"),
     OFFLINE("Offline")
 }
 
@@ -150,24 +151,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedFilter = MutableStateFlow(DiscoverFilter.ALL)
     val selectedFilter: StateFlow<DiscoverFilter> = _selectedFilter.asStateFlow()
 
+    private val _cloudFavoriteStickerIds = MutableStateFlow<Set<String>>(emptySet())
+    val favoriteStickerIds: StateFlow<Set<String>> = combine(
+        _cloudFavoriteStickerIds,
+        settings
+    ) { cloudFavs, appSettings ->
+        cloudFavs + appSettings.localFavoriteStickerIds
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
     val filteredPacks: StateFlow<List<PackWithStickers>> = combine(
         publishedPacks,
         searchQuery,
-        selectedFilter
-    ) { packs, query, filter ->
+        selectedFilter,
+        favoriteStickerIds
+    ) { packs, query, filter, favIds ->
         val q = query.trim().lowercase()
         packs.filter { pws ->
             val p = pws.pack
             val matchesFilter = when (filter) {
                 DiscoverFilter.ALL -> true
-                DiscoverFilter.REAL_MEMES -> p.category.contains("Real", ignoreCase = true) ||
-                    p.trendSource.contains("Real", ignoreCase = true)
-                DiscoverFilter.VOICED -> p.isVoiced
-                DiscoverFilter.ANIMATED -> p.isAnimated
-                DiscoverFilter.DESI_MEMES -> p.category.contains("Desi", ignoreCase = true) ||
-                    p.category.contains("Roast", ignoreCase = true) ||
-                    p.description.contains("Vinglish", ignoreCase = true)
                 DiscoverFilter.TRENDING -> p.isTrending
+                DiscoverFilter.ANIMATED -> p.isAnimated
+                DiscoverFilter.MEMES -> p.category.contains("Meme", ignoreCase = true) ||
+                    p.category.contains("Desi", ignoreCase = true) ||
+                    p.category.contains("Roast", ignoreCase = true) ||
+                    p.trendSource.contains("Meme", ignoreCase = true)
+                DiscoverFilter.VOICED -> p.isVoiced
+                DiscoverFilter.FAVORITES -> pws.stickers.any { it.id in favIds }
                 DiscoverFilter.OFFLINE -> p.isDownloadedOffline
             }
             val matchesQuery = q.isEmpty() ||
@@ -183,8 +193,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val filteredStickers: StateFlow<List<Pair<StickerEntity, PackWithStickers>>> = combine(
+        publishedPacks,
+        searchQuery,
+        selectedFilter,
+        favoriteStickerIds
+    ) { packs, query, filter, favIds ->
+        val q = query.trim().lowercase()
+        packs.flatMap { pws ->
+            val p = pws.pack
+            pws.orderedStickers.map { sticker -> sticker to pws }
+        }.filter { (sticker, pws) ->
+            val p = pws.pack
+            val matchesFilter = when (filter) {
+                DiscoverFilter.ALL -> true
+                DiscoverFilter.TRENDING -> p.isTrending
+                DiscoverFilter.ANIMATED -> p.isAnimated || sticker.animationStyle.isNotBlank()
+                DiscoverFilter.MEMES -> p.category.contains("Meme", ignoreCase = true) ||
+                    p.category.contains("Desi", ignoreCase = true) ||
+                    p.category.contains("Roast", ignoreCase = true) ||
+                    p.trendSource.contains("Meme", ignoreCase = true)
+                DiscoverFilter.VOICED -> p.isVoiced || sticker.voiceText.isNotBlank() || sticker.soundEffectKey.isNotBlank()
+                DiscoverFilter.FAVORITES -> sticker.id in favIds
+                DiscoverFilter.OFFLINE -> p.isDownloadedOffline
+            }
+            val matchesQuery = q.isEmpty() ||
+                sticker.captionTop.lowercase().contains(q) ||
+                sticker.captionBottom.lowercase().contains(q) ||
+                sticker.voiceText.lowercase().contains(q) ||
+                p.name.lowercase().contains(q) ||
+                p.category.lowercase().contains(q)
+            matchesFilter && matchesQuery
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val recentlyUsedStickers: StateFlow<List<Pair<StickerEntity, PackWithStickers>>> = combine(
+        publishedPacks,
+        settings
+    ) { packs, appSettings ->
+        val byId = HashMap<String, Pair<StickerEntity, PackWithStickers>>()
+        packs.forEach { pws ->
+            pws.orderedStickers.forEach { sticker ->
+                byId[sticker.id] = sticker to pws
+            }
+        }
+        appSettings.recentlyUsedStickerIds.mapNotNull { id -> byId[id] }.take(5)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     private val _downloadProgressMap = MutableStateFlow<Map<String, Float>>(emptyMap())
     val downloadProgressMap: StateFlow<Map<String, Float>> = _downloadProgressMap.asStateFlow()
+
+    private val _stickerOfflineProgressMap = MutableStateFlow<Map<String, Float>>(emptyMap())
+    val stickerOfflineProgressMap: StateFlow<Map<String, Float>> = _stickerOfflineProgressMap.asStateFlow()
 
     private val _offlineBytes = MutableStateFlow(0L)
     val offlineBytes: StateFlow<Long> = _offlineBytes.asStateFlow()
@@ -212,9 +272,86 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             TrendWorkScheduler.setAutoTrendSync(appContext, settings.value.autoTrendSyncEnabled)
         }
         observeCloudActiveBanners()
+        observeCloudFavorites()
         viewModelScope.launch {
             delay(250L)
             refreshRealInternetMemes()
+        }
+    }
+
+    private fun observeCloudFavorites() {
+        viewModelScope.launch {
+            cloudRepo.observeFavoriteStickerIds()
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError != null) {
+                        Log.w(TAG, "Cloud favorites listener warning: ${fsError.code}")
+                    } else if (error is CancellationException) {
+                        throw error
+                    }
+                }
+                .collect { ids ->
+                    _cloudFavoriteStickerIds.value = ids
+                }
+        }
+    }
+
+    fun recordRecentStickerInteraction(stickerId: String) {
+        if (stickerId.isBlank()) return
+        viewModelScope.launch {
+            preferences.recordRecentlyUsedSticker(stickerId)
+        }
+    }
+
+    fun toggleFavoriteSticker(sticker: StickerEntity, category: String = "Memes") {
+        recordRecentStickerInteraction(sticker.id)
+        val hasFirebaseUser = FirebaseAuth.getInstance().currentUser != null
+        val wasFavorited = sticker.id in favoriteStickerIds.value
+
+        if (!hasFirebaseUser) {
+            viewModelScope.launch {
+                val isNowFavorited = preferences.toggleLocalFavoriteSticker(sticker.id)
+                _snackbarMessage.value = if (isNowFavorited) {
+                    "Added '${sticker.captionTop.ifBlank { "Sticker" }}' to Favorites"
+                } else {
+                    "Removed from Favorites"
+                }
+            }
+            return
+        }
+
+        // Optimistic instant UI feedback for Firebase cloud favorites
+        _cloudFavoriteStickerIds.value = if (wasFavorited) {
+            _cloudFavoriteStickerIds.value - sticker.id
+        } else {
+            _cloudFavoriteStickerIds.value + sticker.id
+        }
+        viewModelScope.launch {
+            val result = cloudRepo.toggleFavoriteSticker(
+                stickerId = sticker.id,
+                packId = sticker.packId,
+                captionTop = sticker.captionTop,
+                category = category,
+                currentlyFavorited = wasFavorited
+            )
+            result.onSuccess { isNowFavorited ->
+                _snackbarMessage.value = if (isNowFavorited) {
+                    "Added '${sticker.captionTop.ifBlank { "Sticker" }}' to Favorites"
+                } else {
+                    "Removed from Favorites"
+                }
+            }.onFailure { err ->
+                // Roll back optimistic toggle if Firestore write failed
+                _cloudFavoriteStickerIds.value = if (wasFavorited) {
+                    _cloudFavoriteStickerIds.value + sticker.id
+                } else {
+                    _cloudFavoriteStickerIds.value - sticker.id
+                }
+                Log.w(TAG, "Favorite toggle failed: ${err.message}")
+                _snackbarMessage.value = "Could not sync favorite: ${err.localizedMessage ?: "Try again"}"
+            }
         }
     }
 
@@ -257,7 +394,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun previewRealMemeAudio(meme: RealInternetMeme) {
-        voiceManager.playMemeSoundEffectPreview(meme.suggestedSfx)
+        viewModelScope.launch {
+            val prepared = voiceManager.prepareSoundEffectFile(meme.suggestedSfx)
+            voiceManager.playMemeSoundEffectPreview(meme.suggestedSfx, preparedSfxFile = prepared)
+        }
     }
 
     fun saveRealInternetMemeAsSticker(meme: RealInternetMeme, onSavedPack: (String) -> Unit = {}) {
@@ -318,8 +458,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repository.submitSupportTicket(userName, category, subject, message)
-            cloudRepo.submitSupportTicket(userName, category, subject, message)
-                .onFailure { Log.w(TAG, "Cloud ticket sync skipped: ${it.message}") }
+            if (FirebaseAuth.getInstance().currentUser != null) {
+                cloudRepo.submitSupportTicket(userName, category, subject, message)
+                    .onFailure { Log.w(TAG, "Cloud ticket sync skipped: ${it.message}") }
+            }
             _snackbarMessage.value = "Support request sent to SigmaOG Admin!"
         }
         return true
@@ -382,20 +524,152 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveStickerOffline(sticker: StickerEntity) {
+        val current = _stickerOfflineProgressMap.value[sticker.id]
+        if (current != null && current < 1f) return
+        recordRecentStickerInteraction(sticker.id)
+        viewModelScope.launch {
+            try {
+                _stickerOfflineProgressMap.value = _stickerOfflineProgressMap.value + (sticker.id to 0.08f)
+                delay(140L)
+                _stickerOfflineProgressMap.value = _stickerOfflineProgressMap.value + (sticker.id to 0.30f)
+
+                repository.downloadPackOffline(sticker.packId) { packProgress ->
+                    val mapped = (0.30f + packProgress * 0.62f).coerceIn(0.30f, 0.92f)
+                    _stickerOfflineProgressMap.value = _stickerOfflineProgressMap.value + (sticker.id to mapped)
+                }
+
+                delay(180L)
+                _stickerOfflineProgressMap.value = _stickerOfflineProgressMap.value + (sticker.id to 1.0f)
+                refreshOfflineStorageSize()
+                _snackbarMessage.value = "'${sticker.captionTop.ifBlank { "Sticker" }}' saved offline — ready anytime!"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Sticker offline save failed", e)
+                _stickerOfflineProgressMap.value = _stickerOfflineProgressMap.value - sticker.id
+                _snackbarMessage.value = "Offline save failed: ${e.localizedMessage ?: "Unknown error"}"
+            }
+        }
+    }
+
     fun shareSticker(sticker: StickerEntity, includeVoice: Boolean = false) {
-        val ok = WhatsAppExporter.shareSingleSticker(appContext, sticker, includeVoice)
-        if (!ok) {
-            _snackbarMessage.value = "Save pack offline first to share this sticker file."
+        recordRecentStickerInteraction(sticker.id)
+        viewModelScope.launch {
+            try {
+                val readyFile = repository.ensureStickerFileReady(sticker)
+                val ok = WhatsAppExporter.shareSingleSticker(
+                    context = appContext,
+                    sticker = sticker,
+                    includeVoiceClip = includeVoice,
+                    resolvedFile = readyFile
+                )
+                if (!ok) {
+                    _snackbarMessage.value = "Could not open Share Sheet on this device."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Sticker share failed", e)
+                _snackbarMessage.value = "Share failed: ${e.localizedMessage ?: "Try again"}"
+            }
+        }
+    }
+
+    fun shareEditedSticker(
+        sticker: StickerEntity,
+        stickerScale: Float,
+        overlayText: String,
+        textColorHex: String,
+        textSizePx: Float,
+        textPosition: com.example.data.EditorTextPosition,
+        onComplete: () -> Unit = {}
+    ) {
+        recordRecentStickerInteraction(sticker.id)
+        viewModelScope.launch {
+            try {
+                val editedFile = repository.renderEditedStickerForShare(
+                    sticker = sticker,
+                    stickerScale = stickerScale,
+                    overlayText = overlayText,
+                    textColorHex = textColorHex,
+                    textSizePx = textSizePx,
+                    textPosition = textPosition
+                )
+                val caption = overlayText.trim().ifBlank { sticker.captionTop }
+                val ok = WhatsAppExporter.shareStickerFile(
+                    context = appContext,
+                    stickerFile = editedFile,
+                    shareText = "$caption — Edited with SigmaOG WA Stickers"
+                )
+                if (!ok) {
+                    _snackbarMessage.value = "Could not open Share Sheet for edited sticker."
+                }
+                onComplete()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Edited sticker share failed", e)
+                _snackbarMessage.value = "Could not share edited sticker: ${e.localizedMessage ?: "Try again"}"
+                onComplete()
+            }
+        }
+    }
+
+    fun exportEditedStickerToWhatsApp(
+        sticker: StickerEntity,
+        stickerScale: Float,
+        overlayText: String,
+        textColorHex: String,
+        textSizePx: Float,
+        textPosition: com.example.data.EditorTextPosition,
+        onComplete: () -> Unit = {}
+    ) {
+        recordRecentStickerInteraction(sticker.id)
+        viewModelScope.launch {
+            try {
+                val (updatedPack, editedSticker) = repository.saveEditedStickerToPack(
+                    sourceSticker = sticker,
+                    stickerScale = stickerScale,
+                    overlayText = overlayText,
+                    textColorHex = textColorHex,
+                    textSizePx = textSizePx,
+                    textPosition = textPosition
+                )
+                recordRecentStickerInteraction(editedSticker.id)
+                refreshOfflineStorageSize()
+                if (updatedPack != null) {
+                    addPackToWhatsApp(updatedPack)
+                } else {
+                    _snackbarMessage.value = "Edited sticker saved to your pack!"
+                }
+                onComplete()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Edited sticker export failed", e)
+                _snackbarMessage.value = "Could not export edited sticker: ${e.localizedMessage ?: "Try again"}"
+                onComplete()
+            }
         }
     }
 
     fun playStickerVoice(sticker: StickerEntity) {
-        voiceManager.playStickerVoice(
-            stickerId = sticker.id,
-            voiceText = sticker.voiceText.ifBlank { "${sticker.captionTop} ${sticker.captionBottom}" },
-            voiceAudioPath = sticker.voiceAudioPath,
-            soundEffectKey = sticker.soundEffectKey
-        )
+        recordRecentStickerInteraction(sticker.id)
+        viewModelScope.launch {
+            val prepared = if (sticker.soundEffectKey.isNotBlank() && sticker.voiceAudioPath.isBlank()) {
+                voiceManager.prepareSoundEffectFile(MemeSoundEffect.fromKey(sticker.soundEffectKey))
+            } else {
+                null
+            }
+            voiceManager.playStickerVoice(
+                stickerId = sticker.id,
+                voiceText = sticker.voiceText.ifBlank { "${sticker.captionTop} ${sticker.captionBottom}" },
+                voiceAudioPath = sticker.voiceAudioPath,
+                soundEffectKey = sticker.soundEffectKey,
+                preparedSfxFile = prepared
+            )
+        }
     }
 
     fun stopVoice() {

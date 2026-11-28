@@ -1,6 +1,7 @@
 package com.example.whatsapp
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -79,43 +80,86 @@ object WhatsAppExporter {
         return WhatsAppExportResult.WhatsAppNotInstalled(fallbackShared = shared)
     }
 
-    fun shareSingleSticker(context: Context, sticker: StickerEntity, includeVoiceClip: Boolean = false): Boolean {
-        val stickerFile = File(sticker.imagePath)
-        if (!stickerFile.exists()) return false
+    fun shareSingleSticker(
+        context: Context,
+        sticker: StickerEntity,
+        includeVoiceClip: Boolean = false,
+        resolvedFile: File? = null
+    ): Boolean {
+        val stickerFile = resolvedFile ?: File(sticker.imagePath)
+        if (!stickerFile.exists() || stickerFile.length() == 0L) return false
 
         val authority = "${BuildConfig.APPLICATION_ID}.fileprovider"
         val imageUri = FileProvider.getUriForFile(context, authority, stickerFile)
 
         val voiceFile = if (includeVoiceClip && sticker.voiceAudioPath.isNotBlank()) {
-            File(sticker.voiceAudioPath).takeIf { it.exists() }
+            File(sticker.voiceAudioPath).takeIf { it.exists() && it.length() > 0L }
         } else null
+
+        val captionText = buildString {
+            append(sticker.captionTop)
+            if (sticker.captionBottom.isNotBlank()) {
+                append(" ")
+                append(sticker.captionBottom)
+            }
+            if (sticker.voiceText.isNotBlank()) {
+                append(" 🔊 \"")
+                append(sticker.voiceText)
+                append("\"")
+            }
+            append(" — SigmaOG WA Stickers")
+        }.trim()
 
         val shareIntent = if (voiceFile != null) {
             val audioUri = FileProvider.getUriForFile(context, authority, voiceFile)
             Intent(Intent.ACTION_SEND_MULTIPLE).apply {
                 type = "*/*"
                 putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(imageUri, audioUri))
-                putExtra(
-                    Intent.EXTRA_TEXT,
-                    "${sticker.captionTop} ${sticker.captionBottom} 🔊 \"${sticker.voiceText}\" — via SigmaOG WA Stickers".trim()
-                )
+                putExtra(Intent.EXTRA_TEXT, captionText)
+                clipData = ClipData.newRawUri("SigmaOG Sticker", imageUri).apply {
+                    addItem(ClipData.Item(audioUri))
+                }
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         } else {
             Intent(Intent.ACTION_SEND).apply {
                 type = "image/webp"
                 putExtra(Intent.EXTRA_STREAM, imageUri)
-                putExtra(
-                    Intent.EXTRA_TEXT,
-                    "${sticker.captionTop} ${sticker.captionBottom} ${if (sticker.voiceText.isNotBlank()) "🔊 \"${sticker.voiceText}\"" else ""} — SigmaOG WA Stickers".trim()
-                )
+                putExtra(Intent.EXTRA_TEXT, captionText)
+                clipData = ClipData.newRawUri("SigmaOG Sticker", imageUri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
 
         return runCatching {
-            val chooser = Intent.createChooser(shareIntent, "Share SigmaOG Sticker").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val chooser = Intent.createChooser(shareIntent, "Share Sticker via WhatsApp or Social Media").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(chooser)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun shareStickerFile(
+        context: Context,
+        stickerFile: File,
+        shareText: String = "Shared via SigmaOG WA Stickers"
+    ): Boolean {
+        if (!stickerFile.exists() || stickerFile.length() == 0L) return false
+        val authority = "${BuildConfig.APPLICATION_ID}.fileprovider"
+        val imageUri = FileProvider.getUriForFile(context, authority, stickerFile)
+
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/webp"
+            putExtra(Intent.EXTRA_STREAM, imageUri)
+            putExtra(Intent.EXTRA_TEXT, shareText.trim())
+            clipData = ClipData.newRawUri("SigmaOG Edited Sticker", imageUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+
+        return runCatching {
+            val chooser = Intent.createChooser(shareIntent, "Share Edited Sticker via WhatsApp or Social Media").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(chooser)
             true
