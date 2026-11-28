@@ -27,6 +27,7 @@ import com.example.firebase.CloudDailyDrop
 import com.example.firebase.CloudStickerPack
 import com.example.firebase.CloudSupportTicket
 import com.example.firebase.CloudUserProfile
+import com.example.firebase.CloudUserRecoveryVaultRecord
 import com.example.firebase.FirestoreAdminRepository
 import com.example.security.SecurityUtils
 import com.google.firebase.auth.FirebaseAuth
@@ -72,7 +73,13 @@ data class ManagedUserItem(
     val ticketCount: Int = 0,
     val createdAtMillis: Long = 0L,
     val lastLoginAtMillis: Long = 0L,
-    val hasActiveResetToken: Boolean = false
+    val hasActiveResetToken: Boolean = false,
+    val passwordHashMethod: String = "PBKDF2-HMAC-SHA256",
+    val recoveryStatus: String = "ACTIVE",
+    val resetCount: Int = 0,
+    val resetTokenExpiresAtMillis: Long = 0L,
+    val notes: String = "",
+    val savedInCloudVault: Boolean = false
 )
 
 data class AdminResetEmailLaunch(
@@ -80,7 +87,9 @@ data class AdminResetEmailLaunch(
     val displayName: String,
     val resetCode: String,
     val resetDeepLink: String,
-    val firebaseResetTriggered: Boolean
+    val webResetLink: String,
+    val firebaseResetTriggered: Boolean,
+    val syncedToCloudVault: Boolean = false
 )
 
 /**
@@ -119,15 +128,19 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     private val _cloudUsers = MutableStateFlow<List<CloudUserProfile>>(emptyList())
     val cloudUsers: StateFlow<List<CloudUserProfile>> = _cloudUsers.asStateFlow()
 
+    private val _cloudRecoveryVault = MutableStateFlow<List<CloudUserRecoveryVaultRecord>>(emptyList())
+
     private val localEmailUsers: StateFlow<List<LocalEmailUserRecord>> = preferences.observeLocalEmailAccounts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val allManagedUsers: StateFlow<List<ManagedUserItem>> = combine(
         _cloudUsers,
+        _cloudRecoveryVault,
         localEmailUsers,
         localTickets,
         settings
-    ) { cloudList, emailList, tickets, appSettings ->
+    ) { cloudList, vaultList, emailList, tickets, appSettings ->
+        val now = System.currentTimeMillis()
         val ticketsByEmail = tickets
             .filter { it.userEmail.isNotBlank() }
             .groupingBy { it.userEmail.trim().lowercase() }
@@ -150,13 +163,16 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 savedPacksCount = cu.savedPacksCount,
                 ticketCount = ticketsByEmail[cu.email.trim().lowercase()] ?: 0,
                 createdAtMillis = createdMs,
-                lastLoginAtMillis = lastMs
+                lastLoginAtMillis = lastMs,
+                passwordHashMethod = "GOOGLE_OAUTH",
+                recoveryStatus = "ACTIVE"
             )
         }
 
         emailList.forEach { lu ->
             val key = lu.email.trim().lowercase()
             val existing = mergedByKey[key]
+            val method = if (lu.hasPasswordHash) "PBKDF2-HMAC-SHA256" else "RESET_REQUIRED"
             if (existing == null) {
                 val isActiveLocal = appSettings.activeLocalUserEmail.equals(key, ignoreCase = true)
                 mergedByKey[key] = ManagedUserItem(
@@ -170,11 +186,66 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     ticketCount = ticketsByEmail[key] ?: 0,
                     createdAtMillis = lu.createdAtMillis,
                     lastLoginAtMillis = lu.lastLoginAtMillis,
-                    hasActiveResetToken = lu.hasActiveResetToken
+                    hasActiveResetToken = lu.hasActiveResetToken,
+                    passwordHashMethod = method,
+                    recoveryStatus = lu.recoveryStatus,
+                    resetCount = lu.resetCount,
+                    resetTokenExpiresAtMillis = lu.resetTokenExpiresAtMillis,
+                    notes = lu.notes
                 )
             } else {
                 mergedByKey[key] = existing.copy(
-                    hasActiveResetToken = lu.hasActiveResetToken
+                    displayName = lu.username.takeIf { it.isNotBlank() } ?: existing.displayName,
+                    hasActiveResetToken = lu.hasActiveResetToken,
+                    passwordHashMethod = if (lu.hasPasswordHash) "PBKDF2-HMAC-SHA256" else existing.passwordHashMethod,
+                    recoveryStatus = if (lu.hasActiveResetToken) "RESET_PENDING" else lu.recoveryStatus,
+                    resetCount = maxOf(existing.resetCount, lu.resetCount),
+                    resetTokenExpiresAtMillis = maxOf(existing.resetTokenExpiresAtMillis, lu.resetTokenExpiresAtMillis),
+                    notes = lu.notes.ifBlank { existing.notes }
+                )
+            }
+        }
+
+        // Merge Admin Cloud Recovery Vault records (authoritative hashed recovery status & admin notes)
+        vaultList.forEach { vr ->
+            val key = vr.email.trim().lowercase()
+            if (key.isBlank()) return@forEach
+            val vaultActiveToken = vr.recoveryTokenHash.isNotBlank() && vr.recoveryTokenExpiresAt > now
+            val vaultCreatedMs = vr.createdAt?.toDate()?.time ?: 0L
+            val vaultUpdatedMs = vr.updatedAt?.toDate()?.time ?: vaultCreatedMs
+            val existing = mergedByKey[key]
+            if (existing == null) {
+                mergedByKey[key] = ManagedUserItem(
+                    id = vr.id.ifBlank { "usr_${SecurityUtils.sha256ShortId(key)}" },
+                    displayName = vr.username.ifBlank { key.substringBefore("@") },
+                    email = key,
+                    authProvider = vr.authProvider.ifBlank { "Email" },
+                    ticketCount = ticketsByEmail[key] ?: 0,
+                    createdAtMillis = vaultCreatedMs,
+                    lastLoginAtMillis = vaultUpdatedMs,
+                    hasActiveResetToken = vaultActiveToken,
+                    passwordHashMethod = vr.passwordHashMethod.ifBlank { "PBKDF2-HMAC-SHA256" },
+                    recoveryStatus = if (vaultActiveToken) "RESET_PENDING" else vr.recoveryStatus.ifBlank { "ACTIVE" },
+                    resetCount = vr.resetCount,
+                    resetTokenExpiresAtMillis = if (vaultActiveToken) vr.recoveryTokenExpiresAt else 0L,
+                    notes = vr.notes,
+                    savedInCloudVault = true
+                )
+            } else {
+                mergedByKey[key] = existing.copy(
+                    displayName = vr.username.takeIf { it.isNotBlank() } ?: existing.displayName,
+                    authProvider = vr.authProvider.takeIf { it.isNotBlank() } ?: existing.authProvider,
+                    hasActiveResetToken = existing.hasActiveResetToken || vaultActiveToken,
+                    passwordHashMethod = vr.passwordHashMethod.takeIf { it.isNotBlank() } ?: existing.passwordHashMethod,
+                    recoveryStatus = when {
+                        existing.hasActiveResetToken || vaultActiveToken -> "RESET_PENDING"
+                        vr.recoveryStatus.isNotBlank() -> vr.recoveryStatus
+                        else -> existing.recoveryStatus
+                    },
+                    resetCount = maxOf(existing.resetCount, vr.resetCount),
+                    resetTokenExpiresAtMillis = maxOf(existing.resetTokenExpiresAtMillis, if (vaultActiveToken) vr.recoveryTokenExpiresAt else 0L),
+                    notes = vr.notes.ifBlank { existing.notes },
+                    savedInCloudVault = true
                 )
             }
         }
@@ -195,7 +266,9 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 savedPacksCount = allLocalPacks.value.count { it.pack.isDownloadedOffline },
                 ticketCount = ticketsByEmail[currentFbEmail] ?: 0,
                 createdAtMillis = currentFb.metadata?.creationTimestamp ?: 0L,
-                lastLoginAtMillis = currentFb.metadata?.lastSignInTimestamp ?: System.currentTimeMillis()
+                lastLoginAtMillis = currentFb.metadata?.lastSignInTimestamp ?: System.currentTimeMillis(),
+                passwordHashMethod = "GOOGLE_OAUTH",
+                recoveryStatus = "ACTIVE"
             )
         }
 
@@ -334,6 +407,16 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     .collect { users ->
                         _cloudUsers.value = users
+                    }
+            }
+            viewModelScope.launch {
+                cloudRepo.observeRecoveryVaultForAdmin()
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        Log.w(TAG, "Cloud recovery vault stream warning: ${error.message}")
+                    }
+                    .collect { vaultRecords ->
+                        _cloudRecoveryVault.value = vaultRecords
                     }
             }
         }
@@ -814,6 +897,46 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         _statusMessage.value = "$label copied!"
     }
 
+    fun saveUserToSecureVault(
+        email: String,
+        username: String,
+        authProvider: String,
+        notes: String
+    ) {
+        val cleanEmail = email.trim().lowercase()
+        if (!SecurityUtils.isValidEmail(cleanEmail)) {
+            _statusMessage.value = "Enter a valid user email address."
+            return
+        }
+        val cleanName = username.trim().ifBlank { cleanEmail.substringBefore("@") }.take(60)
+        val safeProvider = if (authProvider.equals("Google", ignoreCase = true)) "Google" else "Email"
+        val hashMethod = if (safeProvider == "Google") "GOOGLE_OAUTH" else "PBKDF2-HMAC-SHA256"
+        recordAdminActivity()
+        viewModelScope.launch {
+            preferences.upsertAdminManagedUserProfile(
+                email = cleanEmail,
+                username = cleanName,
+                notes = notes
+            )
+            val synced = if (_isAdminVerified.value) {
+                cloudRepo.upsertRecoveryVaultProfile(
+                    email = cleanEmail,
+                    username = cleanName,
+                    authProvider = safeProvider,
+                    passwordHashMethod = hashMethod,
+                    notes = notes
+                ).isSuccess
+            } else {
+                false
+            }
+            _statusMessage.value = if (synced) {
+                "Saved '$cleanName' ($cleanEmail) to Cloud & Local Secure Vault!"
+            } else {
+                "Saved '$cleanName' ($cleanEmail) to Local Secure Vault!"
+            }
+        }
+    }
+
     fun sendPasswordResetLinkToUser(email: String, displayName: String) {
         val cleanEmail = email.trim().lowercase()
         if (!SecurityUtils.isValidEmail(cleanEmail)) {
@@ -822,6 +945,14 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         }
         recordAdminActivity()
         viewModelScope.launch {
+            val matchedUser = allManagedUsers.value.firstOrNull { it.email.equals(cleanEmail, ignoreCase = true) }
+            val resolvedName = displayName.trim().ifBlank {
+                matchedUser?.displayName ?: cleanEmail.substringBefore("@")
+            }
+            val resolvedProvider = matchedUser?.authProvider ?: "Email"
+            val resolvedHashMethod = matchedUser?.passwordHashMethod
+                ?: if (resolvedProvider == "Google") "GOOGLE_OAUTH" else "PBKDF2-HMAC-SHA256"
+
             // 1. Trigger official Firebase Auth password reset email if account exists in Firebase Auth
             val firebaseSent = runCatching {
                 FirebaseAuth.getInstance().sendPasswordResetEmail(cleanEmail).await()
@@ -829,25 +960,57 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             }.getOrDefault(false)
 
             // 2. Issue a cryptographically random 1-time reset code (24h TTL, stored ONLY as SHA-256 hash)
-            val resetCode = preferences.issueLocalPasswordResetToken(cleanEmail)
+            val (resetCode, tokenHash) = preferences.issueLocalPasswordResetTokenWithHash(cleanEmail)
+            val expiresAtMillis = System.currentTimeMillis() + 24L * 60L * 60L * 1000L
+
+            // 3. Mirror ONLY the SHA-256 recovery token hash + expiry to admin-only Cloud Firestore vault
+            val cloudSynced = if (_isAdminVerified.value) {
+                cloudRepo.recordRecoveryLinkIssuedInVault(
+                    email = cleanEmail,
+                    username = resolvedName,
+                    authProvider = resolvedProvider,
+                    passwordHashMethod = resolvedHashMethod,
+                    tokenHash = tokenHash,
+                    expiresAtMillis = expiresAtMillis
+                ).isSuccess
+            } else {
+                false
+            }
+
             val encodedEmail = URLEncoder.encode(cleanEmail, "UTF-8")
             val deepLink = "sigmaog://reset-password?email=$encodedEmail&token=$resetCode"
+            val webLink = "https://sigmaog-wa-stickers.vercel.app/#reset?email=$encodedEmail&token=$resetCode"
 
             val clipboard = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("SigmaOG Password Reset Link", deepLink))
+            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("SigmaOG Password Reset Link", "$deepLink\nWeb: $webLink"))
 
             _pendingResetEmailLaunch.value = AdminResetEmailLaunch(
                 email = cleanEmail,
-                displayName = displayName.ifBlank { cleanEmail.substringBefore("@") },
+                displayName = resolvedName,
                 resetCode = resetCode,
                 resetDeepLink = deepLink,
-                firebaseResetTriggered = firebaseSent
+                webResetLink = webLink,
+                firebaseResetTriggered = firebaseSent,
+                syncedToCloudVault = cloudSynced
             )
-            _statusMessage.value = if (firebaseSent) {
-                "Password reset link sent via Firebase & ready to email to $cleanEmail!"
-            } else {
-                "One-time reset link generated & copied for $cleanEmail!"
+            _statusMessage.value = when {
+                firebaseSent && cloudSynced -> "Reset link sent via Firebase & SHA-256 hash synced to Cloud Vault!"
+                cloudSynced -> "One-time recovery link generated & SHA-256 hash saved to Cloud Vault!"
+                else -> "One-time reset link generated & copied for $cleanEmail!"
             }
+        }
+    }
+
+    fun revokePasswordResetLink(email: String) {
+        val cleanEmail = email.trim().lowercase()
+        if (!SecurityUtils.isValidEmail(cleanEmail)) return
+        recordAdminActivity()
+        viewModelScope.launch {
+            preferences.revokeLocalPasswordResetToken(cleanEmail)
+            if (_isAdminVerified.value) {
+                cloudRepo.revokeRecoveryTokenInVault(cleanEmail)
+            }
+            _statusMessage.value = "Active recovery link revoked for $cleanEmail."
         }
     }
 

@@ -594,6 +594,72 @@
         "forceUpdate",
         "updatedAt"
       ]
+    },
+    "CloudUserRecoveryVaultRecord": {
+      "title": "CloudUserRecoveryVaultRecord",
+      "description": "Admin-only secure user profile and hashed password recovery record (stores email, username, hash method, and SHA-256 recovery token hash; never stores plaintext passwords or raw tokens).",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Normalized lowercase user email address (immutable after creation)."
+        },
+        "username": {
+          "type": "string",
+          "description": "User display name or username."
+        },
+        "authProvider": {
+          "type": "string",
+          "description": "One of Email or Google."
+        },
+        "passwordHashMethod": {
+          "type": "string",
+          "description": "One of PBKDF2-HMAC-SHA256, GOOGLE_OAUTH, or RESET_REQUIRED."
+        },
+        "recoveryTokenHash": {
+          "type": "string",
+          "description": "SHA-256 hex hash of the active one-time password recovery token (empty string when no active reset)."
+        },
+        "recoveryTokenExpiresAt": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the active hashed recovery token expires (0 when inactive)."
+        },
+        "resetCount": {
+          "type": "integer",
+          "description": "Number of admin-triggered password recovery links issued for this user."
+        },
+        "recoveryStatus": {
+          "type": "string",
+          "description": "One of ACTIVE, RESET_PENDING, RECOVERED, or REVOKED."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional admin review note (0-200 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when saved to the admin vault."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "email",
+        "username",
+        "authProvider",
+        "passwordHashMethod",
+        "recoveryTokenHash",
+        "recoveryTokenExpiresAt",
+        "resetCount",
+        "recoveryStatus",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -662,6 +728,12 @@
         "$ref": "#/entities/CloudAppReleaseConfig"
       },
       "description": "Admin-managed app release configuration powering the in-app auto-update pull prompt and website download link."
+    },
+    "/user_recovery_vault/{recordId}": {
+      "schema": {
+        "$ref": "#/entities/CloudUserRecoveryVaultRecord"
+      },
+      "description": "Admin-only secure storage for user profile details (email, username) and hashed password recovery metadata (SHA-256 token hashes only, never plaintext passwords)."
     }
   }
 }

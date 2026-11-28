@@ -175,6 +175,24 @@ function validAppReleaseConfigPayload(overrides = {}) {
   };
 }
 
+function validRecoveryVaultPayload(overrides = {}) {
+  const ts = nowDate();
+  return {
+    email: 'member@example.com',
+    username: 'SigmaMember',
+    authProvider: 'Email',
+    passwordHashMethod: 'PBKDF2-HMAC-SHA256',
+    recoveryTokenHash: '',
+    recoveryTokenExpiresAt: 0,
+    resetCount: 0,
+    recoveryStatus: 'ACTIVE',
+    notes: 'Verified email user',
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
 before(async () => {
   testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,
@@ -218,6 +236,8 @@ test('1. Unauthenticated users cannot read or write any collection', async () =>
   await assertFails(unauthDb.collection('daily_drops').doc('drop_2026_11_28').set(validDailyDropPayload('anon')));
   await assertFails(unauthDb.collection('app_config').doc('release').get());
   await assertFails(unauthDb.collection('app_config').doc('release').set(validAppReleaseConfigPayload()));
+  await assertFails(unauthDb.collection('user_recovery_vault').doc('usr_abc123').get());
+  await assertFails(unauthDb.collection('user_recovery_vault').doc('usr_abc123').set(validRecoveryVaultPayload()));
 });
 
 test('2. Verified bootstrap admin can create, list all, toggle live/hide, and delete sticker packs', async () => {
@@ -562,6 +582,47 @@ test('14. App release config allows signed-in users to check updates while restr
   // Non-HTTPS download URL or ghost fields fail even for admin
   await assertFails(adminDb.collection('app_config').doc('release').set(validAppReleaseConfigPayload({ downloadUrl: 'http://evil.example/app.apk' })));
   await assertFails(adminDb.collection('app_config').doc('release').set(validAppReleaseConfigPayload({ extraField: 1 })));
+});
+
+test('15. Admin user_recovery_vault enforces admin-only access, hashed recovery schema, immutable email/createdAt, and blocks plaintext password fields', async () => {
+  const userDb = testEnv.authenticatedContext('user_1', { email: 'u1@example.com', email_verified: true }).firestore(DATABASE_ID);
+  const adminDb = testEnv.authenticatedContext('admin_uid', { email: ADMIN_EMAIL, email_verified: true }).firestore(DATABASE_ID);
+
+  const vaultRef = adminDb.collection('user_recovery_vault').doc('usr_member01');
+  await assertSucceeds(vaultRef.set(validRecoveryVaultPayload()));
+  await assertSucceeds(vaultRef.get());
+  await assertSucceeds(adminDb.collection('user_recovery_vault').get());
+
+  // Regular signed-in users are strictly denied get, list, create, update, delete
+  await assertFails(userDb.collection('user_recovery_vault').doc('usr_member01').get());
+  await assertFails(userDb.collection('user_recovery_vault').get());
+  await assertFails(userDb.collection('user_recovery_vault').doc('usr_hack').set(validRecoveryVaultPayload()));
+  await assertFails(userDb.collection('user_recovery_vault').doc('usr_member01').update({ username: 'Hacked', updatedAt: nowDate() }));
+  await assertFails(userDb.collection('user_recovery_vault').doc('usr_member01').delete());
+
+  // Admin can update username and issue hashed recovery token (SHA-256 hash + expiry) and revoke it
+  await assertSucceeds(vaultRef.update({
+    username: 'SigmaMemberPro',
+    recoveryTokenHash: 'a3b4c5d6e7f8091234567890abcdef1234567890abcdef1234567890abcdef12',
+    recoveryTokenExpiresAt: Date.now() + 86_400_000,
+    resetCount: 1,
+    recoveryStatus: 'RESET_PENDING',
+    updatedAt: nowDate(),
+  }));
+  await assertSucceeds(vaultRef.update({
+    recoveryTokenHash: '',
+    recoveryTokenExpiresAt: 0,
+    recoveryStatus: 'REVOKED',
+    updatedAt: nowDate(),
+  }));
+
+  // Plaintext password / ghost fields, immutable email mutation, and invalid status MUST fail even for admin
+  await assertFails(adminDb.collection('user_recovery_vault').doc('usr_plain').set(validRecoveryVaultPayload({ password: 'secret123' })));
+  await assertFails(vaultRef.update({ email: 'changed@example.com', updatedAt: nowDate() }));
+  await assertFails(vaultRef.update({ createdAt: new Date(1000), updatedAt: nowDate() }));
+  await assertFails(vaultRef.update({ recoveryStatus: 'UNKNOWN_STATUS', updatedAt: nowDate() }));
+
+  await assertSucceeds(vaultRef.delete());
 });
 
 

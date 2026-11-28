@@ -72,11 +72,15 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+import com.google.firebase.auth.UserProfileChangeRequest
+import kotlinx.coroutines.tasks.await
+
 private const val TAG = "SigmaOGViewModel"
 
 enum class DiscoverFilter(val label: String) {
     FOR_YOU("For You"),
     ALL("All"),
+    GREETINGS("Greetings"),
     LIVE_INTERNET("Live Net"),
     TRENDING("Trending"),
     ANIMATED("Animated"),
@@ -297,6 +301,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val matchesFilter = when (filter) {
                 DiscoverFilter.FOR_YOU -> true
                 DiscoverFilter.ALL -> true
+                DiscoverFilter.GREETINGS -> p.id == "pack_daily_greetings_chat" ||
+                    p.id == "pack_animated_emojis_greetings" ||
+                    p.id == "pack_all_emotions_emojis" ||
+                    p.category.contains("Greeting", ignoreCase = true) ||
+                    p.name.contains("Greeting", ignoreCase = true)
                 DiscoverFilter.LIVE_INTERNET -> p.id.startsWith("live_net_") ||
                     p.id.startsWith("auto_") ||
                     p.id == "pack_internet_real_memes" ||
@@ -325,7 +334,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val effectiveSort = if (filter == DiscoverFilter.FOR_YOU) StickerSortOrder.FOR_YOU else sortOrder
-        when (effectiveSort) {
+        val sorted = when (effectiveSort) {
             StickerSortOrder.FOR_YOU -> matched.sortedByDescending { pws ->
                 InterestRecommendationEngine.scorePackForUser(
                     packWithStickers = pws,
@@ -343,6 +352,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 compareByDescending<PackWithStickers> { pws -> pws.stickers.count { it.id in favIds } }
                     .thenByDescending { it.pack.trendHeatScore }
             )
+        }
+
+        // Always pin General Greetings & Daily Chat at Position #1 (TOP) of Sticker Packs listing
+        if (q.isEmpty() && filter in listOf(DiscoverFilter.ALL, DiscoverFilter.FOR_YOU, DiscoverFilter.GREETINGS)) {
+            val greetingsFirst = sorted.firstOrNull { it.pack.id == "pack_daily_greetings_chat" }
+            if (greetingsFirst != null) {
+                listOf(greetingsFirst) + sorted.filterNot { it.pack.id == "pack_daily_greetings_chat" }
+            } else {
+                sorted
+            }
+        } else {
+            sorted
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -364,6 +385,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val matchesFilter = when (filter) {
                 DiscoverFilter.FOR_YOU -> true
                 DiscoverFilter.ALL -> true
+                DiscoverFilter.GREETINGS -> p.id == "pack_daily_greetings_chat" ||
+                    p.id == "pack_animated_emojis_greetings" ||
+                    p.id == "pack_all_emotions_emojis" ||
+                    p.category.contains("Greeting", ignoreCase = true) ||
+                    p.name.contains("Greeting", ignoreCase = true)
                 DiscoverFilter.LIVE_INTERNET -> p.id.startsWith("live_net_") ||
                     p.id.startsWith("auto_") ||
                     p.id == "pack_internet_real_memes" ||
@@ -666,7 +692,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         observeCloudAppReleaseConfig()
     }
 
-    private fun syncCurrentUserProfileToCloud() {
+    private fun syncCurrentUserProfileToCloud(overrideDisplayName: String? = null) {
         if (FirebaseAuth.getInstance().currentUser == null) return
         viewModelScope.launch {
             val s = settings.value
@@ -674,7 +700,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             cloudRepo.upsertCurrentUserProfile(
                 whatsappExportsCount = s.totalWhatsAppExports,
                 customStickersCount = customCount,
-                savedPacksCount = allPacks.value.size
+                savedPacksCount = allPacks.value.size,
+                overrideDisplayName = overrideDisplayName ?: s.customUserDisplayName.takeIf { it.isNotBlank() }
             ).onFailure { Log.w(TAG, "Cloud user profile sync warning: ${it.message}") }
         }
     }
@@ -2263,6 +2290,146 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 "Background Auto-Trend Radar paused."
             }
+        }
+    }
+
+    // --- Account Settings (Set Username & Change Login Password) ---
+
+    private val localEmailAccountsFlow = preferences.observeLocalEmailAccounts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val currentUserEmail: StateFlow<String> = settings
+        .map { appSettings ->
+            FirebaseAuth.getInstance().currentUser?.email?.trim().orEmpty()
+                .ifBlank { appSettings.activeLocalUserEmail.trim() }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
+
+    val currentUserAuthProvider: StateFlow<String> = settings
+        .map { appSettings ->
+            val fbUser = FirebaseAuth.getInstance().currentUser
+            if (fbUser != null) "Google" else if (appSettings.activeLocalUserEmail.isNotBlank()) "Email" else "Account"
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "Account")
+
+    val currentUserDisplayName: StateFlow<String> = combine(
+        settings,
+        localEmailAccountsFlow
+    ) { appSettings, localAccounts ->
+        val fbUser = FirebaseAuth.getInstance().currentUser
+        val email = fbUser?.email?.trim().orEmpty().ifBlank { appSettings.activeLocalUserEmail.trim() }
+        val localMatch = localAccounts.firstOrNull { it.email.equals(email, ignoreCase = true) }
+        appSettings.customUserDisplayName.trim().takeIf { it.isNotBlank() }
+            ?: localMatch?.username?.trim()?.takeIf { it.isNotBlank() }
+            ?: fbUser?.displayName?.trim()?.takeIf { it.isNotBlank() }
+            ?: email.substringBefore("@").replaceFirstChar { it.uppercase() }.ifBlank { "SigmaOG User" }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "SigmaOG User")
+
+    fun updateUserUsername(
+        newUsername: String,
+        onComplete: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val cleanName = newUsername.trim().take(60)
+        if (cleanName.length < 2) {
+            onComplete(false, "Username must be at least 2 characters.")
+            return
+        }
+        viewModelScope.launch {
+            val activeEmail = currentUserEmail.value
+            preferences.updateUserDisplayName(cleanName, activeEmail)
+            val fbUser = FirebaseAuth.getInstance().currentUser
+            if (fbUser != null) {
+                runCatching {
+                    val profileUpdates = UserProfileChangeRequest.Builder()
+                        .setDisplayName(cleanName)
+                        .build()
+                    fbUser.updateProfile(profileUpdates).await()
+                }.onFailure { Log.w(TAG, "Firebase displayName update warning: ${it.message}") }
+                syncCurrentUserProfileToCloud(overrideDisplayName = cleanName)
+            }
+            val msg = "Username updated to '$cleanName'!"
+            _snackbarMessage.value = msg
+            onComplete(true, msg)
+        }
+    }
+
+    fun changeUserLoginPassword(
+        currentPassword: String,
+        newPassword: String,
+        confirmPassword: String,
+        onComplete: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val cleanNew = newPassword.trim()
+        val cleanConfirm = confirmPassword.trim()
+        if (cleanNew.length < 6) {
+            onComplete(false, "New password must be at least 6 characters.")
+            return
+        }
+        if (cleanNew != cleanConfirm) {
+            onComplete(false, "New password and confirmation do not match.")
+            return
+        }
+        val activeEmail = currentUserEmail.value.trim().lowercase()
+        if (!SecurityUtils.isValidEmail(activeEmail)) {
+            onComplete(false, "No valid account email found for password update.")
+            return
+        }
+
+        viewModelScope.launch {
+            val existingCreds = preferences.getLocalAccountCredentials(activeEmail)
+            if (existingCreds != null) {
+                if (currentPassword.isBlank()) {
+                    onComplete(false, "Please enter your current password.")
+                    return@launch
+                }
+                val verified = withContext(Dispatchers.Default) {
+                    SecurityUtils.verifyPasscode(currentPassword, existingCreds.first, existingCreds.second)
+                }
+                if (!verified) {
+                    onComplete(false, "Current password is incorrect.")
+                    return@launch
+                }
+            }
+
+            val (newSalt, newHash) = withContext(Dispatchers.Default) {
+                val salt = SecurityUtils.generateSaltBase64()
+                val hash = SecurityUtils.hashPasscode(cleanNew, salt)
+                salt to hash
+            }
+            preferences.updateLocalAccountPasswordHash(
+                email = activeEmail,
+                newSalt = newSalt,
+                newHash = newHash,
+                usernameIfNew = currentUserDisplayName.value
+            )
+            val msg = if (existingCreds != null) {
+                "Login password updated securely (PBKDF2-SHA256)!"
+            } else {
+                "Email login password saved securely for $activeEmail!"
+            }
+            _snackbarMessage.value = msg
+            onComplete(true, msg)
+        }
+    }
+
+    fun sendSelfPasswordResetEmail(onComplete: (Boolean, String) -> Unit = { _, _ -> }) {
+        val activeEmail = currentUserEmail.value.trim().lowercase()
+        if (!SecurityUtils.isValidEmail(activeEmail)) {
+            onComplete(false, "No valid email address found on your account.")
+            return
+        }
+        viewModelScope.launch {
+            val sent = runCatching {
+                FirebaseAuth.getInstance().sendPasswordResetEmail(activeEmail).await()
+                true
+            }.getOrDefault(false)
+            val msg = if (sent) {
+                "Password reset link sent to $activeEmail! Check your inbox."
+            } else {
+                "Use the form above to update your app login password, or contact WhatsApp/Telegram support."
+            }
+            _snackbarMessage.value = msg
+            onComplete(sent, msg)
         }
     }
 

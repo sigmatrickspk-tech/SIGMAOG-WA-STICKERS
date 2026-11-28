@@ -23,7 +23,12 @@ data class LocalEmailUserRecord(
     val username: String,
     val createdAtMillis: Long,
     val lastLoginAtMillis: Long,
-    val hasActiveResetToken: Boolean = false
+    val hasActiveResetToken: Boolean = false,
+    val hasPasswordHash: Boolean = true,
+    val resetTokenExpiresAtMillis: Long = 0L,
+    val resetCount: Int = 0,
+    val recoveryStatus: String = "ACTIVE",
+    val notes: String = ""
 )
 
 private val Context.sigmaDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -65,7 +70,8 @@ data class AppSettings(
     val watermarkVersionApplied: Int = 0,
     val lastSeenChangelogVersionCode: Int = 0,
     val rememberMeEnabled: Boolean = true,
-    val rememberedLoginEmail: String = ""
+    val rememberedLoginEmail: String = "",
+    val customUserDisplayName: String = ""
 ) {
     val isCustomAdminPinSet: Boolean
         get() = adminPasscodeSalt.isNotBlank() && adminPasscodeHash.isNotBlank()
@@ -112,6 +118,7 @@ class PreferencesManager(private val context: Context) {
         val LAST_LIVE_TOP_MEMES_JSON = stringPreferencesKey("last_live_top_memes_json")
         val REMEMBER_ME_ENABLED = booleanPreferencesKey("remember_me_enabled")
         val REMEMBERED_LOGIN_EMAIL = stringPreferencesKey("remembered_login_email")
+        val CUSTOM_USER_DISPLAY_NAME = stringPreferencesKey("custom_user_display_name")
     }
 
     val settingsFlow: Flow<AppSettings> = context.sigmaDataStore.data.map { prefs ->
@@ -166,7 +173,8 @@ class PreferencesManager(private val context: Context) {
             watermarkVersionApplied = prefs[Keys.WATERMARK_VERSION_APPLIED] ?: 0,
             lastSeenChangelogVersionCode = prefs[Keys.LAST_SEEN_CHANGELOG_VERSION] ?: 0,
             rememberMeEnabled = prefs[Keys.REMEMBER_ME_ENABLED] ?: true,
-            rememberedLoginEmail = prefs[Keys.REMEMBERED_LOGIN_EMAIL] ?: ""
+            rememberedLoginEmail = prefs[Keys.REMEMBERED_LOGIN_EMAIL] ?: "",
+            customUserDisplayName = prefs[Keys.CUSTOM_USER_DISPLAY_NAME] ?: ""
         )
     }
 
@@ -628,10 +636,104 @@ class PreferencesManager(private val context: Context) {
     }
 
     /**
+     * Updates the signed-in user's username in DataStore (both custom display name and local email account entry).
+     */
+    suspend fun updateUserDisplayName(newUsername: String, activeEmail: String = "") {
+        val cleanName = newUsername.trim().take(60)
+        if (cleanName.isBlank()) return
+        val normalizedEmail = activeEmail.trim().lowercase()
+        context.sigmaDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_USER_DISPLAY_NAME] = cleanName
+            if (normalizedEmail.isNotBlank()) {
+                val raw = prefs[Keys.LOCAL_AUTH_ACCOUNTS].orEmpty()
+                if (raw.isNotBlank()) {
+                    val root = runCatching { JSONObject(raw) }.getOrNull()
+                    val existing = root?.optJSONObject(normalizedEmail)
+                    if (existing != null) {
+                        existing.put("username", cleanName)
+                        root.put(normalizedEmail, existing)
+                        prefs[Keys.LOCAL_AUTH_ACCOUNTS] = root.toString()
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Replaces an existing local account's salted PBKDF2-HMAC-SHA256 password hash (never stores plaintext).
+     */
+    suspend fun updateLocalAccountPasswordHash(
+        email: String,
+        newSalt: String,
+        newHash: String,
+        usernameIfNew: String = ""
+    ) {
+        val normalized = email.trim().lowercase()
+        if (normalized.isBlank() || newSalt.isBlank() || newHash.isBlank()) return
+        val now = System.currentTimeMillis()
+        context.sigmaDataStore.edit { prefs ->
+            val raw = prefs[Keys.LOCAL_AUTH_ACCOUNTS].orEmpty()
+            val root = runCatching {
+                if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            }.getOrDefault(JSONObject())
+            val entry = root.optJSONObject(normalized) ?: JSONObject().apply {
+                put(
+                    "username",
+                    usernameIfNew.trim().ifBlank {
+                        normalized.substringBefore("@").replaceFirstChar { it.uppercase() }.ifBlank { "SigmaOG User" }
+                    }.take(60)
+                )
+                put("createdAt", now)
+            }
+            entry.put("salt", newSalt)
+            entry.put("hash", newHash)
+            entry.put("lastLoginAt", now)
+            entry.put("recoveryStatus", "ACTIVE")
+            root.put(normalized, entry)
+            prefs[Keys.LOCAL_AUTH_ACCOUNTS] = root.toString()
+        }
+    }
+
+    /**
+     * Saves or updates an admin-managed user profile record in local storage while strictly preserving
+     * any existing PBKDF2 password salt/hash and recovery token hashes.
+     */
+    suspend fun upsertAdminManagedUserProfile(
+        email: String,
+        username: String,
+        notes: String = ""
+    ) {
+        val normalized = email.trim().lowercase()
+        if (normalized.isBlank()) return
+        val cleanName = username.trim().ifBlank {
+            normalized.substringBefore("@").replaceFirstChar { it.uppercase() }.ifBlank { "SigmaOG User" }
+        }.take(60)
+        val cleanNotes = notes.trim().take(200)
+        val now = System.currentTimeMillis()
+        context.sigmaDataStore.edit { prefs ->
+            val raw = prefs[Keys.LOCAL_AUTH_ACCOUNTS].orEmpty()
+            val root = runCatching {
+                if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            }.getOrDefault(JSONObject())
+            val entry = root.optJSONObject(normalized) ?: JSONObject().apply {
+                put("createdAt", now)
+                put("lastLoginAt", now)
+                put("recoveryStatus", "ACTIVE")
+                put("resetCount", 0)
+            }
+            entry.put("username", cleanName)
+            entry.put("notes", cleanNotes)
+            root.put(normalized, entry)
+            prefs[Keys.LOCAL_AUTH_ACCOUNTS] = root.toString()
+        }
+    }
+
+    /**
      * Generates a cryptographically random 1-time reset code (valid for 24h) for an email user.
      * Stores ONLY the SHA-256 hash of the token (never plaintext passwords or raw tokens).
+     * Returns Pair(rawOneTimeCode, sha256TokenHash).
      */
-    suspend fun issueLocalPasswordResetToken(email: String): String {
+    suspend fun issueLocalPasswordResetTokenWithHash(email: String): Pair<String, String> {
         val normalized = email.trim().lowercase()
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         val rng = SecureRandom()
@@ -653,10 +755,37 @@ class PreferencesManager(private val context: Context) {
             }
             entry.put("resetTokenHash", tokenHash)
             entry.put("resetTokenExpiresAt", expiresAt)
+            entry.put("resetCount", (entry.optInt("resetCount", 0) + 1).coerceAtMost(1000))
+            entry.put("recoveryStatus", "RESET_PENDING")
             root.put(normalized, entry)
             prefs[Keys.LOCAL_AUTH_ACCOUNTS] = root.toString()
         }
-        return rawCode
+        return rawCode to tokenHash
+    }
+
+    /**
+     * Backwards-compatible wrapper returning only the one-time reset code.
+     */
+    suspend fun issueLocalPasswordResetToken(email: String): String =
+        issueLocalPasswordResetTokenWithHash(email).first
+
+    /**
+     * Immediately revokes any active password recovery token for the given email.
+     */
+    suspend fun revokeLocalPasswordResetToken(email: String) {
+        val normalized = email.trim().lowercase()
+        if (normalized.isBlank()) return
+        context.sigmaDataStore.edit { prefs ->
+            val raw = prefs[Keys.LOCAL_AUTH_ACCOUNTS].orEmpty()
+            if (raw.isBlank()) return@edit
+            val root = runCatching { JSONObject(raw) }.getOrNull() ?: return@edit
+            val entry = root.optJSONObject(normalized) ?: return@edit
+            entry.remove("resetTokenHash")
+            entry.remove("resetTokenExpiresAt")
+            entry.put("recoveryStatus", "REVOKED")
+            root.put(normalized, entry)
+            prefs[Keys.LOCAL_AUTH_ACCOUNTS] = root.toString()
+        }
     }
 
     /**
@@ -690,6 +819,7 @@ class PreferencesManager(private val context: Context) {
                 entry.put("hash", newHash)
                 entry.remove("resetTokenHash")
                 entry.remove("resetTokenExpiresAt")
+                entry.put("recoveryStatus", "RECOVERED")
                 entry.put("lastLoginAt", System.currentTimeMillis())
                 root.put(normalized, entry)
                 prefs[Keys.LOCAL_AUTH_ACCOUNTS] = root.toString()
@@ -716,13 +846,24 @@ class PreferencesManager(private val context: Context) {
                 val lastLoginAt = obj.optLong("lastLoginAt", createdAt)
                 val tokenHash = obj.optString("resetTokenHash", "")
                 val tokenExp = obj.optLong("resetTokenExpiresAt", 0L)
+                val hasActiveToken = tokenHash.isNotBlank() && tokenExp > now
+                val hasPwHash = obj.optString("salt", "").isNotBlank() && obj.optString("hash", "").isNotBlank()
+                val resetCount = obj.optInt("resetCount", 0).coerceAtLeast(0)
+                val storedStatus = obj.optString("recoveryStatus", "")
+                    .ifBlank { if (hasActiveToken) "RESET_PENDING" else "ACTIVE" }
+                val notes = obj.optString("notes", "")
                 out.add(
                     LocalEmailUserRecord(
                         email = email,
                         username = username,
                         createdAtMillis = createdAt,
                         lastLoginAtMillis = lastLoginAt,
-                        hasActiveResetToken = tokenHash.isNotBlank() && tokenExp > now
+                        hasActiveResetToken = hasActiveToken,
+                        hasPasswordHash = hasPwHash,
+                        resetTokenExpiresAtMillis = if (hasActiveToken) tokenExp else 0L,
+                        resetCount = resetCount,
+                        recoveryStatus = if (hasActiveToken) "RESET_PENDING" else storedStatus,
+                        notes = notes
                     )
                 )
             }

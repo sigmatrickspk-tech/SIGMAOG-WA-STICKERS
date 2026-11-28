@@ -157,3 +157,20 @@ data class CloudAppReleaseConfig(
     val forceUpdate: Boolean = false,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class CloudUserRecoveryVaultRecord(
+    @DocumentId val id: String = "",
+    val email: String = "",
+    val username: String = "",
+    val authProvider: String = "Email",
+    val passwordHashMethod: String = "PBKDF2-HMAC-SHA256",
+    val recoveryTokenHash: String = "",
+    val recoveryTokenExpiresAt: Long = 0L,
+    val resetCount: Int = 0,
+    val recoveryStatus: String = "ACTIVE",
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)

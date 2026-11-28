@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.FolderSpecial
@@ -86,6 +87,7 @@ import com.example.ui.screens.DiscoverScreen
 import com.example.ui.screens.HelpSupportScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.PackDetailScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TrendsScreen
 import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CyberGold
@@ -240,6 +242,9 @@ private fun AuthenticatedSigmaOGApp(
     val availableAppUpdate by viewModel.availableAppUpdate.collectAsStateWithLifecycle()
     val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
     val showWhatsNewDialog by viewModel.showWhatsNewDialog.collectAsStateWithLifecycle()
+    val currentUserDisplayName by viewModel.currentUserDisplayName.collectAsStateWithLifecycle()
+    val currentUserEmail by viewModel.currentUserEmail.collectAsStateWithLifecycle()
+    val currentUserAuthProvider by viewModel.currentUserAuthProvider.collectAsStateWithLifecycle()
 
     val playingStickerId by viewModel.voiceManager.playingStickerId.collectAsStateWithLifecycle()
     val isRecordingVoice by viewModel.voiceManager.isRecording.collectAsStateWithLifecycle()
@@ -249,6 +254,7 @@ private fun AuthenticatedSigmaOGApp(
     var studioInitialTab by rememberSaveable(uid) { mutableIntStateOf(0) }
     var openPackId by rememberSaveable(uid) { mutableStateOf<String?>(null) }
     var showHelpSupport by rememberSaveable(uid) { mutableStateOf(false) }
+    var showSettings by rememberSaveable(uid) { mutableStateOf(false) }
     var showAdminPanel by rememberSaveable(uid) { mutableStateOf(false) }
     var previewStickerId by rememberSaveable(uid) { mutableStateOf<String?>(null) }
     var editingStickerId by rememberSaveable(uid) { mutableStateOf<String?>(null) }
@@ -296,6 +302,7 @@ private fun AuthenticatedSigmaOGApp(
             ?: publishedPacks.firstOrNull()
         if (matched != null) {
             showHelpSupport = false
+            showSettings = false
             showAdminPanel = false
             openPackId = matched.pack.id
             if (deepLinkAutoAdd) {
@@ -490,6 +497,30 @@ private fun AuthenticatedSigmaOGApp(
         return
     }
 
+    // Settings overlay (Username, Change Login Password, FAQ, Telegram/WhatsApp Support, Customer Support Tickets, Sign Out)
+    if (showSettings) {
+        SettingsScreen(
+            currentUsername = currentUserDisplayName,
+            currentEmail = currentUserEmail,
+            authProvider = currentUserAuthProvider,
+            openTicketsCount = openTicketsCount,
+            appVersionName = viewModel.installedVersionName,
+            onUpdateUsername = viewModel::updateUserUsername,
+            onChangePassword = viewModel::changeUserLoginPassword,
+            onSendPasswordResetEmail = viewModel::sendSelfPasswordResetEmail,
+            onOpenCustomerSupportTickets = {
+                showSettings = false
+                showHelpSupport = true
+            },
+            onSignOut = {
+                showSettings = false
+                scope.launch { signOutGoogleAndFirebase(context) }
+            },
+            onBack = { showSettings = false }
+        )
+        return
+    }
+
     // FAQ & Admin Support overlay
     if (showHelpSupport) {
         HelpSupportScreen(
@@ -558,6 +589,16 @@ private fun AuthenticatedSigmaOGApp(
                         }
                     },
                     actions = {
+                        IconButton(
+                            onClick = { showSettings = true },
+                            modifier = Modifier.testTag("top_settings_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "Open Settings",
+                                tint = WhatsAppEmerald
+                            )
+                        }
                         IconButton(
                             onClick = { showAdminPanel = true },
                             modifier = Modifier.testTag("top_admin_panel_btn")

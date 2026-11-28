@@ -679,11 +679,13 @@ fun AdminPanelScreen(
                         }
 
                         1 -> {
-                            // TAB 1: USER DIRECTORY, LIVE STATS & SECURE PASSWORD RESET LINKS
+                            // TAB 1: SECURE USER VAULT, LIVE STATS & HASHED PASSWORD RECOVERY LINKS
                             item(key = "admin_users_directory") {
                                 AdminUsersOverviewSection(
                                     users = allManagedUsers,
+                                    onSaveUserToVault = adminViewModel::saveUserToSecureVault,
                                     onSendResetLink = adminViewModel::sendPasswordResetLinkToUser,
+                                    onRevokeResetLink = adminViewModel::revokePasswordResetLink,
                                     onCopyText = adminViewModel::copyTextToClipboard
                                 )
                             }

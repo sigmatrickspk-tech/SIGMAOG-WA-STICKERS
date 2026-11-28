@@ -451,14 +451,14 @@ object SeedPacksCatalog {
     fun buildEssentialGreetingAndEmojiPacks(): List<Pair<StickerPackEntity, List<StickerEntity>>> {
         val now = System.currentTimeMillis()
 
-        // 1. Daily Greetings & General Chat Pack (12 stickers)
+        // 1. General Greetings & Daily Chat Pack (16 essential everyday stickers — pinned #1 at top of Sticker Packs)
         val greetPackId = "pack_daily_greetings_chat"
         val greetPack = StickerPackEntity(
             id = greetPackId,
-            name = "Daily Greetings & Chat",
+            name = "General Greetings & Daily Chat",
             publisher = AvatarStickerEngine.PACK_PUBLISHER_BRAND,
             category = "Greetings & Chat",
-            description = "Everyday WhatsApp chat essentials: Assalamualaikum, Walaikum Assalam, I Love U, Hy, Good, OK, Sad, Crying, Laughing & more!",
+            description = "Top essential WhatsApp chat greetings: Assalamualaikum, Walaikum Assalam, I Love U, Hy, Good, OK, Thank You, JazakAllah, MashAllah, Sorry, Welcome, Good Morning & Night!",
             isAnimated = false,
             isVoiced = false,
             isTrending = true,
@@ -466,7 +466,7 @@ object SeedPacksCatalog {
             trendHeatScore = 100,
             isDownloadedOffline = true,
             coverDrawableName = "",
-            createdAt = now + 2600
+            createdAt = now + 5000
         )
         data class StickerSpec(
             val top: String,
@@ -488,7 +488,11 @@ object SeedPacksCatalog {
             StickerSpec("LAUGHING", "HAHA SO FUNNY", "😂,🤣,💀", "#FFB300", StickerAnimationStyle.BOUNCE, MemeSoundEffect.COMEDY_DRUM),
             StickerSpec("THANK YOU", "SHUKRIYA!", "🙏,💐,✨", "#A855F7", StickerAnimationStyle.PULSE, MemeSoundEffect.CHAI_CHIME),
             StickerSpec("GOOD MORNING", "HAVE A GREAT DAY", "☀️,🌻,☕", "#F59E0B", StickerAnimationStyle.BOUNCE, MemeSoundEffect.CHAI_CHIME),
-            StickerSpec("GOOD NIGHT", "SWEET DREAMS", "🌙,⭐,😴", "#6366F1", StickerAnimationStyle.PULSE, MemeSoundEffect.CHAI_CHIME)
+            StickerSpec("GOOD NIGHT", "SWEET DREAMS", "🌙,⭐,😴", "#6366F1", StickerAnimationStyle.PULSE, MemeSoundEffect.CHAI_CHIME),
+            StickerSpec("JAZAKALLAH", "MAY ALLAH BLESS U", "🤲,💚,🌟", "#25D366", StickerAnimationStyle.PULSE, MemeSoundEffect.CHAI_CHIME),
+            StickerSpec("MASHALLAH", "SO BEAUTIFUL!", "✨,🤍,🌙", "#10B981", StickerAnimationStyle.BOUNCE, MemeSoundEffect.CHAI_CHIME),
+            StickerSpec("SORRY", "MAF KAR DO YAAR", "🥺,🙏,💛", "#F59E0B", StickerAnimationStyle.WOBBLE, MemeSoundEffect.SAD_VIOLIN_MOYE),
+            StickerSpec("WELCOME", "KHUSH AMDEED!", "🎉,🤗,✨", "#00E5FF", StickerAnimationStyle.SPIN_POP, MemeSoundEffect.AIRHORN_HYPE)
         )
         val greetStickers = greetSpecs.mapIndexed { idx, spec ->
             StickerEntity(

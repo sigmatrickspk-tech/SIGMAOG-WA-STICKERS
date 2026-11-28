@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.WavingHand
 import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -155,6 +156,14 @@ fun DiscoverScreen(
     val carouselItems = remember(activeBanners) {
         activeBanners.map { it.toCarouselBannerItem() }
     }
+    val generalGreetingsPack = remember(packs) {
+        packs.firstOrNull { it.pack.id == "pack_daily_greetings_chat" }
+    }
+    val showPinnedGeneralGreetings = remember(generalGreetingsPack, searchQuery, selectedFilter) {
+        generalGreetingsPack != null &&
+            searchQuery.isBlank() &&
+            selectedFilter in listOf(DiscoverFilter.ALL, DiscoverFilter.FOR_YOU, DiscoverFilter.GREETINGS)
+    }
     val archivedLivePacks = remember(packs) {
         packs.filter { p ->
             p.pack.id.startsWith("live_net_vol_") ||
@@ -164,11 +173,14 @@ fun DiscoverScreen(
     val archivedLivePackIds = remember(archivedLivePacks) {
         archivedLivePacks.map { it.pack.id }.toSet()
     }
-    val remainingPacks = remember(packs, archivedLivePackIds, searchQuery, selectedFilter) {
-        if (searchQuery.isBlank() && selectedFilter == DiscoverFilter.ALL && archivedLivePackIds.isNotEmpty()) {
-            packs.filter { it.pack.id !in archivedLivePackIds }
-        } else {
-            packs
+    val remainingPacks = remember(packs, archivedLivePackIds, showPinnedGeneralGreetings, searchQuery, selectedFilter) {
+        packs.filter { p ->
+            val hideAsLiveArchive = searchQuery.isBlank() &&
+                selectedFilter == DiscoverFilter.ALL &&
+                p.pack.id in archivedLivePackIds
+            val hideAsPinnedGreetings = showPinnedGeneralGreetings &&
+                p.pack.id == "pack_daily_greetings_chat"
+            !hideAsLiveArchive && !hideAsPinnedGreetings
         }
     }
 
@@ -270,6 +282,73 @@ fun DiscoverScreen(
                 }
             }
 
+            // Pinned #1 Essential Pack: General Greetings & Daily Chat at the very top of Sticker Packs listing
+            if (showPinnedGeneralGreetings && generalGreetingsPack != null) {
+                item(key = "pinned_top_general_greetings_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pinned_general_greetings_section"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.WavingHand,
+                                contentDescription = null,
+                                tint = WhatsAppEmerald,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "#1 Top Essential Pack • General Greetings",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "Assalamualaikum, Walaikum Assalam, I Love U, JazakAllah, Good Morning & more",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = WhatsAppEmerald,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = WhatsAppEmerald.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = "TOP PACK",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = WhatsAppEmerald,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                item(key = "pinned_top_general_greetings_card") {
+                    StickerPackCard(
+                        packWithStickers = generalGreetingsPack,
+                        downloadProgress = downloadProgressMap[generalGreetingsPack.pack.id],
+                        playingStickerId = playingStickerId,
+                        onOpenPack = { onOpenPack(generalGreetingsPack.pack.id) },
+                        onAddToWhatsApp = { onAddToWhatsApp(generalGreetingsPack) },
+                        onDownloadOffline = { onDownloadOffline(generalGreetingsPack.pack.id) },
+                        onStickerTap = onStickerTap,
+                        favoriteStickerIds = favoriteStickerIds,
+                        onToggleFavorite = onToggleFavorite,
+                        onCopyPackLink = { onCopyPackLink(generalGreetingsPack) }
+                    )
+                }
+            }
+
             // Live Real Internet Memes Strip (newest stay on top; older auto-pack below into 12-sticker packs!)
             if (searchQuery.isBlank()) {
                 item(key = "live_real_memes_section") {
@@ -362,6 +441,7 @@ fun DiscoverScreen(
                             val chipIcon = when (filter) {
                                 DiscoverFilter.FOR_YOU -> Icons.Default.AutoAwesome
                                 DiscoverFilter.ALL -> Icons.Default.GridView
+                                DiscoverFilter.GREETINGS -> Icons.Default.WavingHand
                                 DiscoverFilter.LIVE_INTERNET -> Icons.Default.Public
                                 DiscoverFilter.TRENDING -> Icons.Default.Whatshot
                                 DiscoverFilter.ANIMATED -> Icons.Default.Bolt
@@ -632,7 +712,7 @@ fun DiscoverScreen(
                 }
             }
 
-            if (remainingPacks.isEmpty() && archivedLivePacks.isEmpty()) {
+            if (remainingPacks.isEmpty() && archivedLivePacks.isEmpty() && !showPinnedGeneralGreetings) {
                 item(key = "empty_discover") {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),

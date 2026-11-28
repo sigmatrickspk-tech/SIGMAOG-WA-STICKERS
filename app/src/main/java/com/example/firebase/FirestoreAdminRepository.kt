@@ -38,6 +38,7 @@ class FirestoreAdminRepository(context: Context) {
         private const val COL_USERS = "users"
         private const val COL_DAILY_DROPS = "daily_drops"
         private const val COL_APP_CONFIG = "app_config"
+        private const val COL_USER_RECOVERY_VAULT = "user_recovery_vault"
         private const val DOC_RELEASE_CONFIG = "release"
         private val RULES_HTTPS_REGEX = Regex("^https://[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(/.*)?$")
     }
@@ -684,12 +685,14 @@ class FirestoreAdminRepository(context: Context) {
     suspend fun upsertCurrentUserProfile(
         whatsappExportsCount: Int,
         customStickersCount: Int,
-        savedPacksCount: Int
+        savedPacksCount: Int,
+        overrideDisplayName: String? = null
     ): Result<Unit> = runCatching {
         val user = auth.currentUser ?: return@runCatching
         val uid = user.uid
         val path = "$COL_USERS/$uid"
-        val cleanName = (user.displayName?.trim()?.takeIf { it.isNotBlank() }
+        val cleanName = (overrideDisplayName?.trim()?.takeIf { it.isNotBlank() }
+            ?: user.displayName?.trim()?.takeIf { it.isNotBlank() }
             ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
             ?: "SigmaOG User").take(80)
         val cleanEmail = user.email.orEmpty().trim().take(120)
@@ -914,6 +917,185 @@ class FirestoreAdminRepository(context: Context) {
         )
         try {
             db.collection(COL_APP_CONFIG).document(DOC_RELEASE_CONFIG).set(payload).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+        }
+    }
+
+    // --- Admin-Only User Recovery Vault (user_recovery_vault) ---
+    // Strictly stores user profile details + SHA-256 recovery token hashes ONLY (zero plaintext passwords or raw tokens).
+
+    fun observeRecoveryVaultForAdmin(): Flow<List<CloudUserRecoveryVaultRecord>> = callbackFlow {
+        if (!isCurrentUserBootstrapAdmin()) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val registration = db.collection(COL_USER_RECOVERY_VAULT)
+            .limit(200)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val records = snapshot?.documents?.mapNotNull { doc ->
+                    doc.toObject(
+                        CloudUserRecoveryVaultRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }.orEmpty().sortedByDescending { it.updatedAt?.seconds ?: 0L }
+                trySend(records)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    private fun recoveryVaultDocId(email: String): String =
+        "usr_${SecurityUtils.sha256ShortId(email.trim().lowercase())}"
+
+    suspend fun upsertRecoveryVaultProfile(
+        email: String,
+        username: String,
+        authProvider: String,
+        passwordHashMethod: String,
+        notes: String = ""
+    ): Result<Unit> = runCatching {
+        requireUserId()
+        val cleanEmail = email.trim().lowercase().take(120)
+        if (!SecurityUtils.isValidEmail(cleanEmail)) {
+            throw IllegalArgumentException("Invalid email address")
+        }
+        val safeUsername = username.trim()
+            .ifBlank { cleanEmail.substringBefore("@").ifBlank { "SigmaOG User" } }
+            .take(60)
+        val safeProvider = if (authProvider.equals("Google", ignoreCase = true)) "Google" else "Email"
+        val safeMethod = when (passwordHashMethod) {
+            "PBKDF2-HMAC-SHA256", "GOOGLE_OAUTH", "RESET_REQUIRED" -> passwordHashMethod
+            else -> if (safeProvider == "Google") "GOOGLE_OAUTH" else "PBKDF2-HMAC-SHA256"
+        }
+        val safeNotes = notes.trim().take(200)
+        val docId = recoveryVaultDocId(cleanEmail)
+        val path = "$COL_USER_RECOVERY_VAULT/$docId"
+        val docRef = db.collection(COL_USER_RECOVERY_VAULT).document(docId)
+
+        try {
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                val updates = mapOf(
+                    "username" to safeUsername,
+                    "authProvider" to safeProvider,
+                    "passwordHashMethod" to safeMethod,
+                    "notes" to safeNotes,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.update(updates).await()
+            } else {
+                val payload = mapOf(
+                    "email" to cleanEmail,
+                    "username" to safeUsername,
+                    "authProvider" to safeProvider,
+                    "passwordHashMethod" to safeMethod,
+                    "recoveryTokenHash" to "",
+                    "recoveryTokenExpiresAt" to 0L,
+                    "resetCount" to 0,
+                    "recoveryStatus" to "ACTIVE",
+                    "notes" to safeNotes,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+        }
+    }
+
+    suspend fun recordRecoveryLinkIssuedInVault(
+        email: String,
+        username: String,
+        authProvider: String,
+        passwordHashMethod: String,
+        tokenHash: String,
+        expiresAtMillis: Long
+    ): Result<Unit> = runCatching {
+        requireUserId()
+        val cleanEmail = email.trim().lowercase().take(120)
+        if (!SecurityUtils.isValidEmail(cleanEmail)) {
+            throw IllegalArgumentException("Invalid email address")
+        }
+        val safeUsername = username.trim()
+            .ifBlank { cleanEmail.substringBefore("@").ifBlank { "SigmaOG User" } }
+            .take(60)
+        val safeProvider = if (authProvider.equals("Google", ignoreCase = true)) "Google" else "Email"
+        val safeMethod = when (passwordHashMethod) {
+            "PBKDF2-HMAC-SHA256", "GOOGLE_OAUTH", "RESET_REQUIRED" -> passwordHashMethod
+            else -> if (safeProvider == "Google") "GOOGLE_OAUTH" else "PBKDF2-HMAC-SHA256"
+        }
+        val safeTokenHash = tokenHash.trim().take(128)
+        val safeExpiresAt = expiresAtMillis.coerceAtLeast(0L)
+        val docId = recoveryVaultDocId(cleanEmail)
+        val path = "$COL_USER_RECOVERY_VAULT/$docId"
+        val docRef = db.collection(COL_USER_RECOVERY_VAULT).document(docId)
+
+        try {
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                val currentCount = (existing.getLong("resetCount") ?: 0L).toInt().coerceIn(0, 999)
+                val updates = mapOf(
+                    "username" to safeUsername,
+                    "authProvider" to safeProvider,
+                    "passwordHashMethod" to safeMethod,
+                    "recoveryTokenHash" to safeTokenHash,
+                    "recoveryTokenExpiresAt" to safeExpiresAt,
+                    "resetCount" to (currentCount + 1),
+                    "recoveryStatus" to "RESET_PENDING",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.update(updates).await()
+            } else {
+                val payload = mapOf(
+                    "email" to cleanEmail,
+                    "username" to safeUsername,
+                    "authProvider" to safeProvider,
+                    "passwordHashMethod" to safeMethod,
+                    "recoveryTokenHash" to safeTokenHash,
+                    "recoveryTokenExpiresAt" to safeExpiresAt,
+                    "resetCount" to 1,
+                    "recoveryStatus" to "RESET_PENDING",
+                    "notes" to "",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+        }
+    }
+
+    suspend fun revokeRecoveryTokenInVault(email: String): Result<Unit> = runCatching {
+        requireUserId()
+        val cleanEmail = email.trim().lowercase().take(120)
+        if (!SecurityUtils.isValidEmail(cleanEmail)) return@runCatching
+        val docId = recoveryVaultDocId(cleanEmail)
+        val path = "$COL_USER_RECOVERY_VAULT/$docId"
+        val docRef = db.collection(COL_USER_RECOVERY_VAULT).document(docId)
+        try {
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                val updates = mapOf(
+                    "recoveryTokenHash" to "",
+                    "recoveryTokenExpiresAt" to 0L,
+                    "recoveryStatus" to "REVOKED",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.update(updates).await()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

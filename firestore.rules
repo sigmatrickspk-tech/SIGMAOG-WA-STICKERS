@@ -383,6 +383,41 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidRecoveryVaultFields(data) {
+      return data.keys().hasAll([
+          'email', 'username', 'authProvider', 'passwordHashMethod',
+          'recoveryTokenHash', 'recoveryTokenExpiresAt', 'resetCount',
+          'recoveryStatus', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'email', 'username', 'authProvider', 'passwordHashMethod',
+          'recoveryTokenHash', 'recoveryTokenExpiresAt', 'resetCount',
+          'recoveryStatus', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.email, 3, 120) &&
+        isValidString(data.username, 1, 60) &&
+        data.authProvider in ['Email', 'Google'] &&
+        data.passwordHashMethod in ['PBKDF2-HMAC-SHA256', 'GOOGLE_OAUTH', 'RESET_REQUIRED'] &&
+        isValidString(data.recoveryTokenHash, 0, 128) &&
+        data.recoveryTokenExpiresAt is int && data.recoveryTokenExpiresAt >= 0 &&
+        data.resetCount is int && data.resetCount >= 0 && data.resetCount <= 1000 &&
+        data.recoveryStatus in ['ACTIVE', 'RESET_PENDING', 'RECOVERED', 'REVOKED'] &&
+        isValidString(data.notes, 0, 200) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRecoveryVaultUpdate(newData, oldData) {
+      return isValidRecoveryVaultFields(newData) &&
+        newData.email == oldData.email &&
+        newData.createdAt == oldData.createdAt &&
+        newData.diff(oldData).affectedKeys().hasOnly([
+          'username', 'authProvider', 'passwordHashMethod',
+          'recoveryTokenHash', 'recoveryTokenExpiresAt', 'resetCount',
+          'recoveryStatus', 'notes', 'updatedAt'
+        ]);
+    }
+
     // ===============================================================
     // COLLECTION RULES
     // ===============================================================
@@ -473,6 +508,14 @@ service cloud.firestore {
       allow get: if isSignedIn();
       allow list: if false;
       allow create, update: if isAdmin() && isValidId(configId) && isValidAppReleaseConfigFields(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /user_recovery_vault/{recordId} {
+      allow get: if isAdmin();
+      allow list: if isBootstrapAdmin();
+      allow create: if isAdmin() && isValidId(recordId) && isValidRecoveryVaultFields(incoming());
+      allow update: if isAdmin() && isValidId(recordId) && isValidRecoveryVaultUpdate(incoming(), existing());
       allow delete: if isAdmin();
     }
   }
