@@ -6,6 +6,8 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -18,6 +20,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "VoiceStickerManager"
 
@@ -31,7 +34,12 @@ class VoiceStickerManager(private val context: Context) {
     private var mediaPlayer: MediaPlayer? = null
     private var mediaRecorder: MediaRecorder? = null
     private var currentRecordingFile: File? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var trimStopRunnable: Runnable? = null
+
     val soundboard = MemeSoundboardEngine(context.applicationContext)
+    private val preloadedSfxFiles = ConcurrentHashMap<MemeSoundEffect, File>()
+    private val cachedDurationsMs = ConcurrentHashMap<String, Int>()
 
     private val _playingStickerId = MutableStateFlow<String?>(null)
     val playingStickerId: StateFlow<String?> = _playingStickerId.asStateFlow()
@@ -41,6 +49,45 @@ class VoiceStickerManager(private val context: Context) {
 
     private val _recordedVoicePath = MutableStateFlow<String?>(null)
     val recordedVoicePath: StateFlow<String?> = _recordedVoicePath.asStateFlow()
+
+    private val _preloadedEffectsCount = MutableStateFlow(0)
+    val preloadedEffectsCount: StateFlow<Int> = _preloadedEffectsCount.asStateFlow()
+
+    /**
+     * Pre-loads all built-in meme WAV sound effects into an in-memory File index on Dispatchers.IO
+     * so sticker tap previews start immediately with zero main-thread disk I/O.
+     */
+    suspend fun preloadAllSoundEffects() = withContext(Dispatchers.IO) {
+        soundboard.ensureAllSoundEffects()
+        var loaded = 0
+        for (effect in MemeSoundEffect.entries) {
+            val file = runCatching { soundboard.ensureSoundEffectFile(effect) }.getOrNull()
+            if (file != null && file.exists() && file.length() > 0L) {
+                preloadedSfxFiles[effect] = file
+                loaded++
+            }
+        }
+        _preloadedEffectsCount.value = loaded
+    }
+
+    suspend fun prepareSoundEffectFile(effect: MemeSoundEffect): File? {
+        val cached = preloadedSfxFiles[effect]
+        if (cached != null && cached.exists() && cached.length() > 0L) {
+            return cached
+        }
+        return withContext(Dispatchers.IO) {
+            runCatching { soundboard.ensureSoundEffectFile(effect) }.getOrNull()?.also { file ->
+                if (file.exists() && file.length() > 0L) {
+                    preloadedSfxFiles[effect] = file
+                    _preloadedEffectsCount.value = preloadedSfxFiles.size
+                }
+            }
+        }
+    }
+
+    fun getPreloadedSoundEffect(effect: MemeSoundEffect): File? {
+        return preloadedSfxFiles[effect]?.takeIf { it.exists() && it.length() > 0L }
+    }
 
     private fun ensureTtsInitialized() {
         if (tts != null || isTtsInitializing) return
@@ -96,76 +143,96 @@ class VoiceStickerManager(private val context: Context) {
         }
     }
 
-    suspend fun prepareSoundEffectFile(effect: MemeSoundEffect): File? = withContext(Dispatchers.IO) {
-        runCatching { soundboard.ensureSoundEffectFile(effect) }.getOrNull()
-    }
-
     /**
-     * Plays real audio for a sticker:
-     * 1) If user recorded or imported a real MP3/WAV/M4A audio clip, plays that clip directly.
-     * 2) Otherwise plays the sticker's real WAV Meme Soundboard SFX (Airhorn, Vine Boom, Sad Violin,
-     *    Sigma Phonk, Ba-Dum-Tss, Record Scratch, Cricket Roar, Chai Chime), then follows with
-     *    the Vinglish voice punchline if present.
+     * Plays real audio for a sticker, supporting optional segment trimming ([trimStartFraction]..[trimEndFraction]):
+     * 1) If user recorded or imported a real MP3/WAV/M4A audio clip, plays that trimmed clip directly.
+     * 2) Otherwise plays the sticker's preloaded WAV Meme Soundboard SFX segment, then follows with
+     *    the Vinglish voice punchline if present (unless [sfxOnly] is true during trim preview).
      */
     fun playStickerVoice(
         stickerId: String,
         voiceText: String,
         voiceAudioPath: String = "",
         soundEffectKey: String = "",
-        preparedSfxFile: File? = null
+        preparedSfxFile: File? = null,
+        trimStartFraction: Float = 0f,
+        trimEndFraction: Float = 1f,
+        sfxOnly: Boolean = false
     ) {
         stopPlayback()
+
+        val safeStart = trimStartFraction.coerceIn(0f, 0.90f)
+        val safeEnd = trimEndFraction.coerceIn((safeStart + 0.08f).coerceAtMost(1f), 1f)
 
         val customFile = if (voiceAudioPath.isNotBlank()) File(voiceAudioPath) else null
         if (customFile != null && customFile.exists() && customFile.length() > 0L) {
             playAudioFile(
                 stickerId = stickerId,
                 audioFile = customFile,
+                trimStartFraction = safeStart,
+                trimEndFraction = safeEnd,
                 onComplete = {
                     if (_playingStickerId.value == stickerId) {
                         _playingStickerId.value = null
                     }
                 },
-                onErrorFallback = { speakVinglishLine(stickerId, voiceText) }
+                onErrorFallback = { if (!sfxOnly) speakVinglishLine(stickerId, voiceText) else _playingStickerId.value = null }
             )
             return
         }
 
-        // Play real meme sound effect WAV first, then deliver Vinglish voice drop!
+        // Play preloaded or freshly prepared meme SFX WAV segment, then deliver Vinglish voice drop!
         if (soundEffectKey.isNotBlank()) {
-            val sfxFile = preparedSfxFile ?: runCatching {
-                soundboard.ensureSoundEffectFile(MemeSoundEffect.fromKey(soundEffectKey))
-            }.getOrNull()
+            val effect = MemeSoundEffect.fromKey(soundEffectKey)
+            val sfxFile = preparedSfxFile
+                ?: getPreloadedSoundEffect(effect)
+                ?: runCatching { soundboard.ensureSoundEffectFile(effect) }.getOrNull()
 
             if (sfxFile != null && sfxFile.exists() && sfxFile.length() > 0L) {
+                preloadedSfxFiles[effect] = sfxFile
                 playAudioFile(
                     stickerId = stickerId,
                     audioFile = sfxFile,
+                    trimStartFraction = safeStart,
+                    trimEndFraction = safeEnd,
                     onComplete = {
-                        if (voiceText.isNotBlank()) {
+                        if (!sfxOnly && voiceText.isNotBlank()) {
                             speakVinglishLine(stickerId, voiceText)
                         } else if (_playingStickerId.value == stickerId) {
                             _playingStickerId.value = null
                         }
                     },
-                    onErrorFallback = { speakVinglishLine(stickerId, voiceText) }
+                    onErrorFallback = {
+                        if (!sfxOnly) speakVinglishLine(stickerId, voiceText) else _playingStickerId.value = null
+                    }
                 )
                 return
             }
         }
 
-        speakVinglishLine(stickerId, voiceText)
+        if (!sfxOnly) {
+            speakVinglishLine(stickerId, voiceText)
+        }
     }
 
-    fun playMemeSoundEffectPreview(effect: MemeSoundEffect, preparedSfxFile: File? = null) {
+    fun playMemeSoundEffectPreview(
+        effect: MemeSoundEffect,
+        preparedSfxFile: File? = null,
+        trimStartFraction: Float = 0f,
+        trimEndFraction: Float = 1f
+    ) {
         stopPlayback()
         val sfxFile = preparedSfxFile
+            ?: getPreloadedSoundEffect(effect)
             ?: runCatching { soundboard.ensureSoundEffectFile(effect) }.getOrNull()
             ?: return
         if (!sfxFile.exists() || sfxFile.length() == 0L) return
+        preloadedSfxFiles[effect] = sfxFile
         playAudioFile(
             stickerId = "sfx_preview_${effect.key}",
             audioFile = sfxFile,
+            trimStartFraction = trimStartFraction.coerceIn(0f, 0.90f),
+            trimEndFraction = trimEndFraction.coerceIn(0.08f, 1f),
             onComplete = {
                 if (_playingStickerId.value == "sfx_preview_${effect.key}") {
                     _playingStickerId.value = null
@@ -179,13 +246,25 @@ class VoiceStickerManager(private val context: Context) {
         )
     }
 
+    fun getCachedAudioDurationMs(audioPathOrEffectKey: String): Int {
+        return cachedDurationsMs[audioPathOrEffectKey] ?: 1200
+    }
+
+    private fun cancelScheduledTrimStop() {
+        trimStopRunnable?.let { mainHandler.removeCallbacks(it) }
+        trimStopRunnable = null
+    }
+
     private fun playAudioFile(
         stickerId: String,
         audioFile: File,
+        trimStartFraction: Float = 0f,
+        trimEndFraction: Float = 1f,
         onComplete: () -> Unit,
         onErrorFallback: () -> Unit
     ) {
         try {
+            cancelScheduledTrimStop()
             _playingStickerId.value = stickerId
             val player = MediaPlayer()
             mediaPlayer = player
@@ -196,18 +275,48 @@ class VoiceStickerManager(private val context: Context) {
                         runCatching { mp.release() }
                         return@setOnPreparedListener
                     }
-                    runCatching { mp.start() }.onFailure {
+                    runCatching {
+                        val totalDurationMs = mp.duration.coerceAtLeast(250)
+                        cachedDurationsMs[audioFile.absolutePath] = totalDurationMs
+                        val startMs = (totalDurationMs * trimStartFraction).toInt()
+                            .coerceIn(0, (totalDurationMs - 120).coerceAtLeast(0))
+                        val endMs = (totalDurationMs * trimEndFraction).toInt()
+                            .coerceIn((startMs + 120).coerceAtMost(totalDurationMs), totalDurationMs)
+
+                        if (startMs > 0) {
+                            mp.seekTo(startMs)
+                        }
+                        mp.start()
+
+                        if (trimEndFraction < 0.99f && endMs < totalDurationMs) {
+                            val playDurationMs = (endMs - startMs).coerceAtLeast(120).toLong()
+                            val stopTask = Runnable {
+                                if (mediaPlayer === mp) {
+                                    runCatching {
+                                        if (mp.isPlaying) mp.stop()
+                                        mp.release()
+                                    }
+                                    mediaPlayer = null
+                                    onComplete()
+                                }
+                            }
+                            trimStopRunnable = stopTask
+                            mainHandler.postDelayed(stopTask, playDurationMs)
+                        }
+                    }.onFailure {
                         runCatching { mp.release() }
                         if (mediaPlayer === mp) mediaPlayer = null
                         onErrorFallback()
                     }
                 }
                 setOnCompletionListener { mp ->
+                    cancelScheduledTrimStop()
                     runCatching { mp.release() }
                     if (mediaPlayer === mp) mediaPlayer = null
                     onComplete()
                 }
                 setOnErrorListener { mp, _, _ ->
+                    cancelScheduledTrimStop()
                     runCatching { mp.release() }
                     if (mediaPlayer === mp) mediaPlayer = null
                     onErrorFallback()
@@ -217,6 +326,7 @@ class VoiceStickerManager(private val context: Context) {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Audio playback failed for ${audioFile.name}", e)
+            cancelScheduledTrimStop()
             runCatching { mediaPlayer?.release() }
             mediaPlayer = null
             onErrorFallback()
@@ -286,6 +396,7 @@ class VoiceStickerManager(private val context: Context) {
     }
 
     fun stopPlayback() {
+        cancelScheduledTrimStop()
         pendingUtteranceId = null
         pendingVoiceText = null
         runCatching { tts?.stop() }

@@ -23,11 +23,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
@@ -79,6 +82,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.EditorTextPosition
+import com.example.data.MemeTemplateStyle
 import com.example.data.StickerEntity
 import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CyberGold
@@ -116,6 +120,8 @@ fun StickerEditorDialog(
         textColorHex: String,
         textSizePx: Float,
         textPosition: EditorTextPosition,
+        templateStyle: MemeTemplateStyle,
+        secondaryText: String,
         onDone: () -> Unit
     ) -> Unit,
     onShareEdited: (
@@ -124,6 +130,8 @@ fun StickerEditorDialog(
         textColorHex: String,
         textSizePx: Float,
         textPosition: EditorTextPosition,
+        templateStyle: MemeTemplateStyle,
+        secondaryText: String,
         onDone: () -> Unit
     ) -> Unit,
     onDismiss: () -> Unit
@@ -165,6 +173,8 @@ fun StickerEditorDialog(
 
     var stickerScale by remember(sticker.id) { mutableFloatStateOf(1f) }
     var overlayText by remember(sticker.id) { mutableStateOf("") }
+    var secondaryText by remember(sticker.id) { mutableStateOf("") }
+    var selectedTemplate by remember(sticker.id) { mutableStateOf(MemeTemplateStyle.NONE) }
     var textColorHex by remember(sticker.id) { mutableStateOf("#FFFFFF") }
     var textSizePx by remember(sticker.id) { mutableFloatStateOf(52f) }
     var textPosition by remember(sticker.id) { mutableStateOf(EditorTextPosition.BOTTOM) }
@@ -178,6 +188,10 @@ fun StickerEditorDialog(
     }
     val activeTextColor = remember(textColorHex) {
         runCatching { Color(android.graphics.Color.parseColor(textColorHex)) }.getOrDefault(Color.White)
+    }
+    val templateAccentColor = remember(selectedTemplate) {
+        runCatching { Color(android.graphics.Color.parseColor(selectedTemplate.accentColorHex)) }
+            .getOrDefault(WhatsAppEmerald)
     }
 
     Dialog(
@@ -261,13 +275,17 @@ fun StickerEditorDialog(
                     }
                 }
 
-                // Interactive Sticker Canvas with Checkered Transparency Grid
+                // Interactive Sticker Canvas with Checkered Transparency Grid + Live Meme Template Overlay
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(256.dp)
                         .clip(RoundedCornerShape(22.dp))
-                        .border(1.5.dp, OutlineCarbon, RoundedCornerShape(22.dp))
+                        .border(
+                            width = if (selectedTemplate != MemeTemplateStyle.NONE) 2.5.dp else 1.5.dp,
+                            color = if (selectedTemplate != MemeTemplateStyle.NONE) templateAccentColor else OutlineCarbon,
+                            shape = RoundedCornerShape(22.dp)
+                        )
                         .pointerInput(Unit) {
                             detectTransformGestures { _, _, zoom, _ ->
                                 stickerScale = (stickerScale * zoom).coerceIn(0.55f, 1.45f)
@@ -315,6 +333,51 @@ fun StickerEditorDialog(
                             .clip(RoundedCornerShape(20.dp))
                     )
 
+                    // Live Meme Template Format Visual Accent & Secondary Label
+                    if (selectedTemplate != MemeTemplateStyle.NONE) {
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp),
+                            shape = RoundedCornerShape(50),
+                            color = ObsidianBg.copy(alpha = 0.86f),
+                            border = BorderStroke(1.dp, templateAccentColor.copy(alpha = 0.8f))
+                        ) {
+                            Text(
+                                text = "${selectedTemplate.displayName.uppercase()} • ${selectedTemplate.badge}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = templateAccentColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+
+                        if (secondaryText.isNotBlank()) {
+                            val secondaryAlign = if (textPosition == EditorTextPosition.TOP) {
+                                Alignment.BottomCenter
+                            } else {
+                                Alignment.TopCenter
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .align(secondaryAlign)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                color = ObsidianBg.copy(alpha = 0.78f),
+                                border = BorderStroke(1.dp, templateAccentColor.copy(alpha = 0.75f))
+                            ) {
+                                Text(
+                                    text = secondaryText.uppercase(),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = templateAccentColor,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+
                     // Live Custom Text Overlay
                     if (overlayText.isNotBlank()) {
                         val textAlignPos = when (textPosition) {
@@ -341,9 +404,9 @@ fun StickerEditorDialog(
                             modifier = Modifier
                                 .align(textAlignPos)
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                .padding(horizontal = 14.dp, vertical = if (selectedTemplate != MemeTemplateStyle.NONE && textPosition == EditorTextPosition.TOP) 34.dp else 12.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(ObsidianBg.copy(alpha = 0.52f))
+                                .background(ObsidianBg.copy(alpha = 0.60f))
                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -363,6 +426,101 @@ fun StickerEditorDialog(
                             color = CyberGold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
+                    }
+                }
+
+                // Sticker Templates Preset Meme Formats Section
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("editor_templates_section"),
+                    shape = RoundedCornerShape(16.dp),
+                    color = ElevatedCarbon,
+                    border = BorderStroke(1.dp, OutlineCarbon)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = CyberGold,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Sticker Templates",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                            }
+                            Text(
+                                text = "1-tap meme presets",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ElectricCyan
+                            )
+                        }
+
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(MemeTemplateStyle.entries, key = { it.name }) { template ->
+                                val isSelected = selectedTemplate == template
+                                val chipAccent = remember(template) {
+                                    runCatching { Color(android.graphics.Color.parseColor(template.accentColorHex)) }
+                                        .getOrDefault(WhatsAppEmerald)
+                                }
+                                Surface(
+                                    onClick = {
+                                        selectedTemplate = template
+                                        stickerScale = template.defaultScale
+                                        textColorHex = template.defaultColorHex
+                                        textPosition = template.defaultPosition
+                                        if (template == MemeTemplateStyle.NONE) {
+                                            secondaryText = ""
+                                        } else {
+                                            overlayText = template.defaultPrimaryText
+                                            secondaryText = template.defaultSecondaryText
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSelected) chipAccent.copy(alpha = 0.22f) else ObsidianBg,
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) chipAccent else OutlineCarbon
+                                    ),
+                                    modifier = Modifier.testTag("editor_template_${template.name.lowercase()}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = template.displayName,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isSelected) chipAccent else Color.White
+                                        )
+                                        Text(
+                                            text = template.badge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -437,7 +595,15 @@ fun StickerEditorDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("editor_text_input"),
-                    label = { Text("Add Text Overlay (Optional)") },
+                    label = {
+                        Text(
+                            if (selectedTemplate == MemeTemplateStyle.NONE) {
+                                "Add Text Overlay (Optional)"
+                            } else {
+                                "${selectedTemplate.displayName} Main Caption"
+                            }
+                        )
+                    },
                     placeholder = { Text("e.g. FULL SIGMA VIBES 🔥") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -450,6 +616,28 @@ fun StickerEditorDialog(
                         unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 )
+
+                if (selectedTemplate != MemeTemplateStyle.NONE) {
+                    OutlinedTextField(
+                        value = secondaryText,
+                        onValueChange = { if (it.length <= 42) secondaryText = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("editor_secondary_text_input"),
+                        label = { Text("${selectedTemplate.displayName} Secondary Label") },
+                        placeholder = { Text(selectedTemplate.defaultSecondaryText) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = templateAccentColor,
+                            unfocusedBorderColor = OutlineCarbon,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedLabelColor = templateAccentColor,
+                            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    )
+                }
 
                 // Text Position & Color Swatches
                 Row(
@@ -545,7 +733,9 @@ fun StickerEditorDialog(
                                 overlayText,
                                 textColorHex,
                                 textSizePx,
-                                textPosition
+                                textPosition,
+                                selectedTemplate,
+                                secondaryText
                             ) {
                                 isExporting = false
                                 dismissWithAnimation()
@@ -589,7 +779,9 @@ fun StickerEditorDialog(
                                 overlayText,
                                 textColorHex,
                                 textSizePx,
-                                textPosition
+                                textPosition,
+                                selectedTemplate,
+                                secondaryText
                             ) {
                                 isExporting = false
                             }

@@ -12,6 +12,9 @@ import com.example.audio.MemeSoundEffect
 import com.example.audio.VoiceStickerManager
 import com.example.data.AdBannerEntity
 import com.example.data.AppSettings
+import com.example.data.AudioTrimRange
+import com.example.data.EditorTextPosition
+import com.example.data.MemeTemplateStyle
 import com.example.data.PackWithStickers
 import com.example.data.PreferencesManager
 import com.example.data.RealInternetMeme
@@ -56,6 +59,18 @@ enum class DiscoverFilter(val label: String) {
     VOICED("Voiced"),
     FAVORITES("Favorites"),
     OFFLINE("Offline")
+}
+
+enum class StickerSortOrder(val label: String) {
+    NEWEST("Newest"),
+    MOST_POPULAR("Most Popular"),
+    MOST_FAVORITED("Most Favorited");
+
+    companion object {
+        fun fromString(raw: String): StickerSortOrder {
+            return entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: MOST_POPULAR
+        }
+    }
 }
 
 sealed interface AiImageGenUiState {
@@ -151,6 +166,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedFilter = MutableStateFlow(DiscoverFilter.ALL)
     val selectedFilter: StateFlow<DiscoverFilter> = _selectedFilter.asStateFlow()
 
+    val selectedSortOrder: StateFlow<StickerSortOrder> = settings
+        .map { StickerSortOrder.fromString(it.preferredSortOrder) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StickerSortOrder.MOST_POPULAR)
+
     private val _cloudFavoriteStickerIds = MutableStateFlow<Set<String>>(emptySet())
     val favoriteStickerIds: StateFlow<Set<String>> = combine(
         _cloudFavoriteStickerIds,
@@ -163,10 +182,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         publishedPacks,
         searchQuery,
         selectedFilter,
-        favoriteStickerIds
-    ) { packs, query, filter, favIds ->
+        favoriteStickerIds,
+        settings
+    ) { packs, query, filter, favIds, appSettings ->
         val q = query.trim().lowercase()
-        packs.filter { pws ->
+        val sortOrder = StickerSortOrder.fromString(appSettings.preferredSortOrder)
+        val usageCounts = appSettings.stickerUsageCounts
+
+        val matched = packs.filter { pws ->
             val p = pws.pack
             val matchesFilter = when (filter) {
                 DiscoverFilter.ALL -> true
@@ -191,17 +214,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             matchesFilter && matchesQuery
         }
+
+        when (sortOrder) {
+            StickerSortOrder.NEWEST -> matched.sortedByDescending { it.pack.createdAt }
+            StickerSortOrder.MOST_POPULAR -> matched.sortedByDescending { pws ->
+                pws.pack.trendHeatScore + pws.stickers.sumOf { (usageCounts[it.id] ?: 0) * 10 }
+            }
+            StickerSortOrder.MOST_FAVORITED -> matched.sortedWith(
+                compareByDescending<PackWithStickers> { pws -> pws.stickers.count { it.id in favIds } }
+                    .thenByDescending { it.pack.trendHeatScore }
+            )
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val filteredStickers: StateFlow<List<Pair<StickerEntity, PackWithStickers>>> = combine(
         publishedPacks,
         searchQuery,
         selectedFilter,
-        favoriteStickerIds
-    ) { packs, query, filter, favIds ->
+        favoriteStickerIds,
+        settings
+    ) { packs, query, filter, favIds, appSettings ->
         val q = query.trim().lowercase()
-        packs.flatMap { pws ->
-            val p = pws.pack
+        val sortOrder = StickerSortOrder.fromString(appSettings.preferredSortOrder)
+        val usageCounts = appSettings.stickerUsageCounts
+
+        val matched = packs.flatMap { pws ->
             pws.orderedStickers.map { sticker -> sticker to pws }
         }.filter { (sticker, pws) ->
             val p = pws.pack
@@ -224,6 +261,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 p.name.lowercase().contains(q) ||
                 p.category.lowercase().contains(q)
             matchesFilter && matchesQuery
+        }
+
+        when (sortOrder) {
+            StickerSortOrder.NEWEST -> matched.sortedWith(
+                compareByDescending<Pair<StickerEntity, PackWithStickers>> { (_, pws) -> pws.pack.createdAt }
+                    .thenByDescending { (sticker, _) -> sticker.orderIndex }
+            )
+            StickerSortOrder.MOST_POPULAR -> matched.sortedWith(
+                compareByDescending<Pair<StickerEntity, PackWithStickers>> { (sticker, pws) ->
+                    (usageCounts[sticker.id] ?: 0) * 15 + pws.pack.trendHeatScore
+                }.thenBy { (sticker, _) -> sticker.orderIndex }
+            )
+            StickerSortOrder.MOST_FAVORITED -> matched.sortedWith(
+                compareByDescending<Pair<StickerEntity, PackWithStickers>> { (sticker, _) ->
+                    if (sticker.id in favIds) 1 else 0
+                }.thenByDescending { (sticker, pws) ->
+                    (usageCounts[sticker.id] ?: 0) * 10 + pws.pack.trendHeatScore
+                }
+            )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -266,10 +322,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
+            preferences.recordAppSessionStart()
             delay(120L)
             repository.ensureSeeded()
             refreshOfflineStorageSize()
             TrendWorkScheduler.setAutoTrendSync(appContext, settings.value.autoTrendSyncEnabled)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(300L)
+            voiceManager.preloadAllSoundEffects()
         }
         observeCloudActiveBanners()
         observeCloudFavorites()
@@ -435,6 +496,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedFilter.value = filter
     }
 
+    fun selectSortOrder(order: StickerSortOrder) {
+        viewModelScope.launch {
+            preferences.setPreferredSortOrder(order.name)
+        }
+    }
+
     fun clearSnackbar() {
         _snackbarMessage.value = null
     }
@@ -557,14 +624,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         recordRecentStickerInteraction(sticker.id)
         viewModelScope.launch {
             try {
-                val readyFile = repository.ensureStickerFileReady(sticker)
-                val ok = WhatsAppExporter.shareSingleSticker(
-                    context = appContext,
-                    sticker = sticker,
-                    includeVoiceClip = includeVoice,
-                    resolvedFile = readyFile
-                )
-                if (!ok) {
+                val readyFile = withContext(Dispatchers.IO) {
+                    repository.ensureStickerFileReady(sticker)
+                }
+                val ok = withContext(Dispatchers.IO) {
+                    WhatsAppExporter.shareSingleSticker(
+                        context = appContext,
+                        sticker = sticker,
+                        includeVoiceClip = includeVoice,
+                        resolvedFile = readyFile
+                    )
+                }
+                if (ok) {
+                    preferences.incrementStickersShared()
+                } else {
                     _snackbarMessage.value = "Could not open Share Sheet on this device."
                 }
             } catch (e: CancellationException) {
@@ -582,7 +655,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         overlayText: String,
         textColorHex: String,
         textSizePx: Float,
-        textPosition: com.example.data.EditorTextPosition,
+        textPosition: EditorTextPosition,
+        templateStyle: MemeTemplateStyle = MemeTemplateStyle.NONE,
+        secondaryText: String = "",
         onComplete: () -> Unit = {}
     ) {
         recordRecentStickerInteraction(sticker.id)
@@ -594,15 +669,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     overlayText = overlayText,
                     textColorHex = textColorHex,
                     textSizePx = textSizePx,
-                    textPosition = textPosition
+                    textPosition = textPosition,
+                    templateStyle = templateStyle,
+                    secondaryText = secondaryText
                 )
+                preferences.incrementStickersEdited()
                 val caption = overlayText.trim().ifBlank { sticker.captionTop }
                 val ok = WhatsAppExporter.shareStickerFile(
                     context = appContext,
                     stickerFile = editedFile,
                     shareText = "$caption — Edited with SigmaOG WA Stickers"
                 )
-                if (!ok) {
+                if (ok) {
+                    preferences.incrementStickersShared()
+                } else {
                     _snackbarMessage.value = "Could not open Share Sheet for edited sticker."
                 }
                 onComplete()
@@ -622,7 +702,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         overlayText: String,
         textColorHex: String,
         textSizePx: Float,
-        textPosition: com.example.data.EditorTextPosition,
+        textPosition: EditorTextPosition,
+        templateStyle: MemeTemplateStyle = MemeTemplateStyle.NONE,
+        secondaryText: String = "",
         onComplete: () -> Unit = {}
     ) {
         recordRecentStickerInteraction(sticker.id)
@@ -634,8 +716,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     overlayText = overlayText,
                     textColorHex = textColorHex,
                     textSizePx = textSizePx,
-                    textPosition = textPosition
+                    textPosition = textPosition,
+                    templateStyle = templateStyle,
+                    secondaryText = secondaryText
                 )
+                preferences.incrementStickersEdited()
                 recordRecentStickerInteraction(editedSticker.id)
                 refreshOfflineStorageSize()
                 if (updatedPack != null) {
@@ -654,11 +739,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun playStickerVoice(sticker: StickerEntity) {
+    fun saveStickerAudioTrim(stickerId: String, startFraction: Float, endFraction: Float) {
+        if (stickerId.isBlank()) return
+        viewModelScope.launch {
+            preferences.saveStickerAudioTrim(stickerId, startFraction, endFraction)
+        }
+    }
+
+    fun playStickerVoice(
+        sticker: StickerEntity,
+        overrideTrimStart: Float? = null,
+        overrideTrimEnd: Float? = null,
+        sfxOnly: Boolean = false
+    ) {
         recordRecentStickerInteraction(sticker.id)
         viewModelScope.launch {
+            val savedTrim = settings.value.stickerAudioTrims[sticker.id] ?: AudioTrimRange()
+            val trimStart = (overrideTrimStart ?: savedTrim.startFraction).coerceIn(0f, 0.92f)
+            val trimEnd = (overrideTrimEnd ?: savedTrim.endFraction).coerceIn((trimStart + 0.08f).coerceAtMost(1f), 1f)
+
             val prepared = if (sticker.soundEffectKey.isNotBlank() && sticker.voiceAudioPath.isBlank()) {
-                voiceManager.prepareSoundEffectFile(MemeSoundEffect.fromKey(sticker.soundEffectKey))
+                val sfx = MemeSoundEffect.fromKey(sticker.soundEffectKey)
+                voiceManager.getPreloadedSoundEffect(sfx) ?: voiceManager.prepareSoundEffectFile(sfx)
             } else {
                 null
             }
@@ -667,7 +769,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 voiceText = sticker.voiceText.ifBlank { "${sticker.captionTop} ${sticker.captionBottom}" },
                 voiceAudioPath = sticker.voiceAudioPath,
                 soundEffectKey = sticker.soundEffectKey,
-                preparedSfxFile = prepared
+                preparedSfxFile = prepared,
+                trimStartFraction = trimStart,
+                trimEndFraction = trimEnd,
+                sfxOnly = sfxOnly
             )
         }
     }

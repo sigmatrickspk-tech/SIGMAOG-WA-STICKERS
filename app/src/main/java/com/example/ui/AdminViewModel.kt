@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -116,6 +117,8 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
     private var sessionTimerJob: Job? = null
     private var lockoutTimerJob: Job? = null
+    private var lastActivityElapsedMs: Long = 0L
+    private var activeTimeoutSeconds: Int = 300
 
     init {
         viewModelScope.launch {
@@ -279,8 +282,28 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun recordAdminActivity() {
-        if (_isPasscodeUnlocked.value) {
-            startOrResetSessionTimer()
+        if (!_isPasscodeUnlocked.value) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastActivityElapsedMs < 1_500L) return
+        startOrResetSessionTimer()
+    }
+
+    /**
+     * Checks wall-clock elapsed idle time (e.g. on ON_RESUME after device sleep).
+     * Immediately locks the Admin Panel if the 5-minute idle limit has elapsed.
+     */
+    fun checkIdleExpirationNow() {
+        if (!_isPasscodeUnlocked.value) return
+        val elapsedSeconds = ((SystemClock.elapsedRealtime() - lastActivityElapsedMs) / 1_000L).toInt()
+        if (elapsedSeconds >= activeTimeoutSeconds) {
+            sessionTimerJob?.cancel()
+            _isPasscodeUnlocked.value = false
+            _sessionRemainingSeconds.value = 0
+            _sessionExpiredNotice.value =
+                "Session Out: Admin panel remained idle for ${activeTimeoutSeconds / 60} min. Re-enter Admin PIN to unlock."
+            _statusMessage.value = "Admin session timed out after inactivity."
+        } else {
+            _sessionRemainingSeconds.value = (activeTimeoutSeconds - elapsedSeconds).coerceAtLeast(0)
         }
     }
 
@@ -316,19 +339,23 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     private fun startOrResetSessionTimer(overrideSeconds: Int? = null) {
         sessionTimerJob?.cancel()
         val totalSeconds = (overrideSeconds ?: settings.value.adminSessionTimeoutSeconds).coerceIn(60, 1800)
+        activeTimeoutSeconds = totalSeconds
+        lastActivityElapsedMs = SystemClock.elapsedRealtime()
         _sessionRemainingSeconds.value = totalSeconds
+
         sessionTimerJob = viewModelScope.launch {
-            var remaining = totalSeconds
-            while (remaining > 0 && _isPasscodeUnlocked.value) {
-                delay(1_000L)
-                remaining -= 1
+            while (_isPasscodeUnlocked.value) {
+                val elapsedSeconds = ((SystemClock.elapsedRealtime() - lastActivityElapsedMs) / 1_000L).toInt()
+                val remaining = (totalSeconds - elapsedSeconds).coerceAtLeast(0)
                 _sessionRemainingSeconds.value = remaining
-            }
-            if (_isPasscodeUnlocked.value && remaining <= 0) {
-                _isPasscodeUnlocked.value = false
-                _sessionExpiredNotice.value =
-                    "Session Out: Admin session timed out after ${totalSeconds / 60} min of inactivity. Re-enter PIN."
-                _statusMessage.value = "Admin session timed out for security."
+                if (remaining <= 0) {
+                    _isPasscodeUnlocked.value = false
+                    _sessionExpiredNotice.value =
+                        "Session Out: Admin panel remained idle for ${totalSeconds / 60} min. Re-enter Admin PIN to unlock."
+                    _statusMessage.value = "Admin session timed out after inactivity."
+                    break
+                }
+                delay(1_000L)
             }
         }
     }

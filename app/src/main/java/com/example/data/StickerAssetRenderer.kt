@@ -34,6 +34,78 @@ enum class EditorTextPosition(val label: String) {
     BOTTOM("Bottom")
 }
 
+enum class MemeTemplateStyle(
+    val displayName: String,
+    val badge: String,
+    val defaultPrimaryText: String,
+    val defaultSecondaryText: String,
+    val defaultColorHex: String,
+    val defaultPosition: EditorTextPosition,
+    val defaultScale: Float,
+    val accentColorHex: String
+) {
+    NONE(
+        displayName = "Free Canvas",
+        badge = "CUSTOM",
+        defaultPrimaryText = "",
+        defaultSecondaryText = "",
+        defaultColorHex = "#FFFFFF",
+        defaultPosition = EditorTextPosition.BOTTOM,
+        defaultScale = 1.0f,
+        accentColorHex = "#25D366"
+    ),
+    DISTRACTED_BOYFRIEND(
+        displayName = "Distracted BF",
+        badge = "3-LABEL",
+        defaultPrimaryText = "NEW VIRAL MEME",
+        defaultSecondaryText = "ME  •  MY WORK",
+        defaultColorHex = "#FFB300",
+        defaultPosition = EditorTextPosition.TOP,
+        defaultScale = 0.94f,
+        accentColorHex = "#FF3B8D"
+    ),
+    DOGE(
+        displayName = "Doge",
+        badge = "MUCH WOW",
+        defaultPrimaryText = "SUCH SIGMA • MUCH WOW",
+        defaultSecondaryText = "VERY STICKER",
+        defaultColorHex = "#FFB300",
+        defaultPosition = EditorTextPosition.TOP,
+        defaultScale = 0.92f,
+        accentColorHex = "#FFB300"
+    ),
+    DRAKE_CHOICE(
+        displayName = "Drake Choice",
+        badge = "YES / NO",
+        defaultPrimaryText = "SIGMA STICKER",
+        defaultSecondaryText = "PLAIN TEXT",
+        defaultColorHex = "#25D366",
+        defaultPosition = EditorTextPosition.BOTTOM,
+        defaultScale = 0.92f,
+        accentColorHex = "#25D366"
+    ),
+    TWO_BUTTONS(
+        displayName = "Two Buttons",
+        badge = "DILEMMA",
+        defaultPrimaryText = "SLEEP EARLY  |  SEND MEMES",
+        defaultSecondaryText = "HARD CHOICE",
+        defaultColorHex = "#00E5FF",
+        defaultPosition = EditorTextPosition.TOP,
+        defaultScale = 0.95f,
+        accentColorHex = "#00E5FF"
+    ),
+    SIGMA_GRINDSET(
+        displayName = "Sigma Rule",
+        badge = "GRINDSET",
+        defaultPrimaryText = "SIGMA RULE #1",
+        defaultSecondaryText = "NO REPLY ONLY ATTITUDE",
+        defaultColorHex = "#FFFFFF",
+        defaultPosition = EditorTextPosition.TOP,
+        defaultScale = 1.04f,
+        accentColorHex = "#FFB300"
+    )
+}
+
 /**
  * Generates authentic WhatsApp-compliant 512x512 WebP (<100KB) stickers
  * and 96x96 PNG (<50KB) tray icons for offline storage & StickerContentProvider export.
@@ -107,7 +179,8 @@ class StickerAssetRenderer(private val context: Context) {
     }
 
     /**
-     * Renders an edited copy of an existing sticker with custom resize scale (0.55f..1.45f)
+     * Renders an edited copy of an existing sticker with custom resize scale (0.55f..1.45f),
+     * optional preset meme template framing (Distracted Boyfriend, Doge, Drake Choice, etc.),
      * and custom bold outlined overlay text before exporting to WhatsApp or sharing.
      */
     fun renderEditedStickerToWebP(
@@ -117,7 +190,9 @@ class StickerAssetRenderer(private val context: Context) {
         overlayText: String = "",
         textColorHex: String = "#FFFFFF",
         textSizePx: Float = 52f,
-        textPosition: EditorTextPosition = EditorTextPosition.BOTTOM
+        textPosition: EditorTextPosition = EditorTextPosition.BOTTOM,
+        templateStyle: MemeTemplateStyle = MemeTemplateStyle.NONE,
+        secondaryText: String = ""
     ): File {
         val clampedScale = stickerScale.coerceIn(0.55f, 1.45f)
         val sourceBitmap: Bitmap = run {
@@ -144,7 +219,59 @@ class StickerAssetRenderer(private val context: Context) {
         canvas.save()
         canvas.clipPath(clipPath)
         canvas.drawBitmap(cropped, left, top, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+
+        // Apply template framing / meme layout bands when a preset template is active
+        if (templateStyle != MemeTemplateStyle.NONE) {
+            val scrim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(135, 11, 14, 20)
+            }
+            when (templateStyle) {
+                MemeTemplateStyle.DISTRACTED_BOYFRIEND -> {
+                    canvas.drawRect(0f, 0f, STICKER_SIZE.toFloat(), 116f, scrim)
+                    canvas.drawRect(0f, STICKER_SIZE - 118f, STICKER_SIZE.toFloat(), STICKER_SIZE.toFloat(), scrim)
+                }
+                MemeTemplateStyle.DOGE -> {
+                    val dogeGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb(72, 255, 179, 0)
+                    }
+                    canvas.drawRect(0f, 0f, STICKER_SIZE.toFloat(), 108f, dogeGlow)
+                    canvas.drawRect(0f, STICKER_SIZE - 108f, STICKER_SIZE.toFloat(), STICKER_SIZE.toFloat(), scrim)
+                }
+                MemeTemplateStyle.DRAKE_CHOICE -> {
+                    canvas.drawRect(0f, 0f, STICKER_SIZE.toFloat(), 112f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb(175, 140, 20, 42)
+                    })
+                    canvas.drawRect(0f, STICKER_SIZE - 118f, STICKER_SIZE.toFloat(), STICKER_SIZE.toFloat(), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb(185, 8, 92, 46)
+                    })
+                }
+                MemeTemplateStyle.TWO_BUTTONS -> {
+                    val btnPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 220, 38, 68) }
+                    canvas.drawRoundRect(RectF(36f, 24f, 242f, 88f), 26f, 26f, btnPaint)
+                    canvas.drawRoundRect(RectF(270f, 24f, 476f, 88f), 26f, 26f, btnPaint)
+                    canvas.drawRect(0f, STICKER_SIZE - 106f, STICKER_SIZE.toFloat(), STICKER_SIZE.toFloat(), scrim)
+                }
+                MemeTemplateStyle.SIGMA_GRINDSET -> {
+                    canvas.drawRect(0f, 0f, STICKER_SIZE.toFloat(), 112f, scrim)
+                    canvas.drawRect(0f, STICKER_SIZE - 116f, STICKER_SIZE.toFloat(), STICKER_SIZE.toFloat(), scrim)
+                }
+                MemeTemplateStyle.NONE -> Unit
+            }
+        }
+
         canvas.restore()
+
+        // Crisp colored border for template formats
+        if (templateStyle != MemeTemplateStyle.NONE) {
+            val accentColor = runCatching { Color.parseColor(templateStyle.accentColorHex) }
+                .getOrDefault(Color.parseColor("#FFB300"))
+            val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 14f
+                color = accentColor
+            }
+            canvas.drawPath(clipPath, framePaint)
+        }
 
         cropped.recycle()
         sourceBitmap.recycle()
@@ -154,18 +281,37 @@ class StickerAssetRenderer(private val context: Context) {
             val fillColor = runCatching { Color.parseColor(textColorHex) }.getOrDefault(Color.WHITE)
             val clampedTextSize = textSizePx.coerceIn(28f, 84f)
             val textY = when (textPosition) {
-                EditorTextPosition.TOP -> 36f
+                EditorTextPosition.TOP -> 32f
                 EditorTextPosition.CENTER -> (STICKER_SIZE / 2f) - clampedTextSize
-                EditorTextPosition.BOTTOM -> STICKER_SIZE - (clampedTextSize * 2.25f).coerceAtLeast(118f)
+                EditorTextPosition.BOTTOM -> STICKER_SIZE - (clampedTextSize * 2.15f).coerceAtLeast(112f)
             }
             drawOutlinedMemeText(
                 canvas = canvas,
                 text = cleanText.uppercase(),
                 x = 32f,
-                y = textY.coerceIn(24f, STICKER_SIZE - 88f),
+                y = textY.coerceIn(22f, STICKER_SIZE - 88f),
                 width = STICKER_SIZE - 64,
                 fillColor = fillColor,
                 textSizePx = clampedTextSize
+            )
+        }
+
+        val cleanSecondary = secondaryText.trim()
+        if (cleanSecondary.isNotEmpty() && templateStyle != MemeTemplateStyle.NONE) {
+            val secondaryY = if (textPosition == EditorTextPosition.BOTTOM) 34f else STICKER_SIZE - 102f
+            val secondaryColor = when (templateStyle) {
+                MemeTemplateStyle.DOGE -> Color.parseColor("#00E5FF")
+                MemeTemplateStyle.DRAKE_CHOICE -> Color.parseColor("#FF8A80")
+                else -> Color.parseColor("#FFFFFF")
+            }
+            drawOutlinedMemeText(
+                canvas = canvas,
+                text = cleanSecondary.uppercase(),
+                x = 36f,
+                y = secondaryY,
+                width = STICKER_SIZE - 72,
+                fillColor = secondaryColor,
+                textSizePx = 36f
             )
         }
 

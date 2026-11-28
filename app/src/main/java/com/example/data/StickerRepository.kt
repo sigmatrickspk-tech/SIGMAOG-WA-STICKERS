@@ -180,7 +180,9 @@ class StickerRepository(private val context: Context) {
         overlayText: String,
         textColorHex: String,
         textSizePx: Float,
-        textPosition: EditorTextPosition
+        textPosition: EditorTextPosition,
+        templateStyle: MemeTemplateStyle = MemeTemplateStyle.NONE,
+        secondaryText: String = ""
     ): File = withContext(Dispatchers.IO) {
         val sharedDir = File(context.cacheDir, "shared").apply { mkdirs() }
         val outFile = File(sharedDir, "edited_${sticker.id}_${System.currentTimeMillis()}.webp")
@@ -191,7 +193,9 @@ class StickerRepository(private val context: Context) {
             overlayText = overlayText,
             textColorHex = textColorHex,
             textSizePx = textSizePx,
-            textPosition = textPosition
+            textPosition = textPosition,
+            templateStyle = templateStyle,
+            secondaryText = secondaryText
         )
     }
 
@@ -201,7 +205,9 @@ class StickerRepository(private val context: Context) {
         overlayText: String,
         textColorHex: String,
         textSizePx: Float,
-        textPosition: EditorTextPosition
+        textPosition: EditorTextPosition,
+        templateStyle: MemeTemplateStyle = MemeTemplateStyle.NONE,
+        secondaryText: String = ""
     ): Pair<PackWithStickers?, StickerEntity> = withContext(Dispatchers.IO) {
         val targetPackId = sourceSticker.packId
         val existingStickers = dao.getStickersForPackSync(targetPackId)
@@ -216,7 +222,9 @@ class StickerRepository(private val context: Context) {
             overlayText = overlayText,
             textColorHex = textColorHex,
             textSizePx = textSizePx,
-            textPosition = textPosition
+            textPosition = textPosition,
+            templateStyle = templateStyle,
+            secondaryText = secondaryText
         )
 
         val cleanOverlay = overlayText.trim()
@@ -225,6 +233,7 @@ class StickerRepository(private val context: Context) {
             fileName = fileName,
             imagePath = outFile.absolutePath,
             captionTop = cleanOverlay.ifBlank { sourceSticker.captionTop },
+            captionBottom = secondaryText.trim().ifBlank { sourceSticker.captionBottom },
             orderIndex = existingStickers.size,
             isPublished = true
         )

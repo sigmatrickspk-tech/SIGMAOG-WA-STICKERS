@@ -76,6 +76,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -133,12 +135,14 @@ fun AdminPanelScreen(
     val adminEmail by adminViewModel.adminEmail.collectAsStateWithLifecycle()
     val statusMessage by adminViewModel.statusMessage.collectAsStateWithLifecycle()
 
-    // Automatically trigger Admin Session Out whenever the app is closed or backgrounded
+    // Automatically trigger Admin Session Out whenever the app is closed/backgrounded or resumes past the idle limit
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, adminViewModel) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                adminViewModel.onAppBackgroundedOrClosed()
+            when (event) {
+                Lifecycle.Event.ON_STOP -> adminViewModel.onAppBackgroundedOrClosed()
+                Lifecycle.Event.ON_RESUME -> adminViewModel.checkIdleExpirationNow()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -329,7 +333,17 @@ fun AdminPanelScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .pointerInput(isUnlocked) {
+                    if (isUnlocked) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Initial)
+                                adminViewModel.recordAdminActivity()
+                            }
+                        }
+                    }
+                },
             contentAlignment = Alignment.TopCenter
         ) {
             if (!isUnlocked) {

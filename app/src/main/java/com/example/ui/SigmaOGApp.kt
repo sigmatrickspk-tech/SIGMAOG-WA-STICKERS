@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.AppSettings
+import com.example.data.AudioTrimRange
 import com.example.data.PreferencesManager
 import com.example.data.RealInternetMeme
 import com.example.data.SeedPacksCatalog
@@ -155,6 +156,7 @@ private fun AuthenticatedSigmaOGApp(
     val supportTickets by viewModel.supportTickets.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
+    val selectedSortOrder by viewModel.selectedSortOrder.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val downloadProgressMap by viewModel.downloadProgressMap.collectAsStateWithLifecycle()
     val stickerOfflineProgressMap by viewModel.stickerOfflineProgressMap.collectAsStateWithLifecycle()
@@ -221,7 +223,7 @@ private fun AuthenticatedSigmaOGApp(
         null
     }
 
-    // Full-size StickerPreviewDialog with smooth entrance/exit animation, Edit Sticker, Share, & Add to WhatsApp
+    // Full-size StickerPreviewDialog with smooth entrance/exit animation, Audio Trimming, Edit Sticker, Share, & Add to WhatsApp
     resolvedPreview?.let { (sticker, parentPack) ->
         StickerPreviewDialog(
             sticker = sticker,
@@ -230,6 +232,18 @@ private fun AuthenticatedSigmaOGApp(
             isSavedOffline = parentPack.pack.isDownloadedOffline,
             offlineDownloadProgress = stickerOfflineProgressMap[sticker.id],
             isPlayingVoice = playingStickerId == sticker.id,
+            audioTrimRange = settings.stickerAudioTrims[sticker.id] ?: AudioTrimRange(),
+            onSaveAudioTrim = { start, end ->
+                viewModel.saveStickerAudioTrim(sticker.id, start, end)
+            },
+            onPreviewTrimmedAudio = { start, end ->
+                viewModel.playStickerVoice(
+                    sticker = sticker,
+                    overrideTrimStart = start,
+                    overrideTrimEnd = end,
+                    sfxOnly = true
+                )
+            },
             onToggleFavorite = {
                 viewModel.toggleFavoriteSticker(sticker, parentPack.pack.category)
             },
@@ -250,12 +264,12 @@ private fun AuthenticatedSigmaOGApp(
         )
     }
 
-    // Basic Sticker Canvas Editor (add text / resize sticker before exporting to WhatsApp or sharing)
+    // Sticker Canvas Editor with Meme Templates (Distracted BF, Doge, Drake Choice, Two Buttons, Sigma Rule)
     resolvedEditing?.let { (sticker, parentPack) ->
         StickerEditorDialog(
             sticker = sticker,
             packName = parentPack.pack.name,
-            onExportToWhatsApp = { scale, text, colorHex, textSizePx, textPosition, onDone ->
+            onExportToWhatsApp = { scale, text, colorHex, textSizePx, textPosition, templateStyle, secondaryText, onDone ->
                 viewModel.exportEditedStickerToWhatsApp(
                     sticker = sticker,
                     stickerScale = scale,
@@ -263,10 +277,12 @@ private fun AuthenticatedSigmaOGApp(
                     textColorHex = colorHex,
                     textSizePx = textSizePx,
                     textPosition = textPosition,
+                    templateStyle = templateStyle,
+                    secondaryText = secondaryText,
                     onComplete = onDone
                 )
             },
-            onShareEdited = { scale, text, colorHex, textSizePx, textPosition, onDone ->
+            onShareEdited = { scale, text, colorHex, textSizePx, textPosition, templateStyle, secondaryText, onDone ->
                 viewModel.shareEditedSticker(
                     sticker = sticker,
                     stickerScale = scale,
@@ -274,6 +290,8 @@ private fun AuthenticatedSigmaOGApp(
                     textColorHex = colorHex,
                     textSizePx = textSizePx,
                     textPosition = textPosition,
+                    templateStyle = templateStyle,
+                    secondaryText = secondaryText,
                     onComplete = onDone
                 )
             },
@@ -493,6 +511,7 @@ private fun AuthenticatedSigmaOGApp(
                             savingMemeId = savingMemeId,
                             searchQuery = searchQuery,
                             selectedFilter = selectedFilter,
+                            selectedSortOrder = selectedSortOrder,
                             autoTrendEnabled = settings.autoTrendSyncEnabled,
                             downloadProgressMap = downloadProgressMap,
                             playingStickerId = playingStickerId,
@@ -505,6 +524,7 @@ private fun AuthenticatedSigmaOGApp(
                             },
                             onSearchChange = viewModel::updateSearchQuery,
                             onSelectFilter = viewModel::selectFilter,
+                            onSelectSortOrder = viewModel::selectSortOrder,
                             onOpenPack = { openPackId = it },
                             onAddToWhatsApp = viewModel::addPackToWhatsApp,
                             onDownloadOffline = viewModel::downloadPackOffline,

@@ -22,10 +22,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
@@ -41,6 +44,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -52,7 +57,10 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +81,7 @@ import com.example.data.PackWithStickers
 import com.example.data.RealInternetMeme
 import com.example.data.StickerEntity
 import com.example.ui.DiscoverFilter
+import com.example.ui.StickerSortOrder
 import com.example.ui.components.AutoCarouselBanner
 import com.example.ui.components.StickerPackCard
 import com.example.ui.components.StickerThumbnailTile
@@ -101,6 +110,7 @@ fun DiscoverScreen(
     savingMemeId: String?,
     searchQuery: String,
     selectedFilter: DiscoverFilter,
+    selectedSortOrder: StickerSortOrder,
     autoTrendEnabled: Boolean,
     downloadProgressMap: Map<String, Float>,
     playingStickerId: String?,
@@ -111,6 +121,7 @@ fun DiscoverScreen(
     onSaveRealMemeAsSticker: (RealInternetMeme) -> Unit,
     onSearchChange: (String) -> Unit,
     onSelectFilter: (DiscoverFilter) -> Unit,
+    onSelectSortOrder: (StickerSortOrder) -> Unit,
     onOpenPack: (String) -> Unit,
     onAddToWhatsApp: (PackWithStickers) -> Unit,
     onDownloadOffline: (String) -> Unit,
@@ -224,62 +235,146 @@ fun DiscoverScreen(
                 }
             }
 
-            // Horizontal Scrolling Category Chip Bar right above the Main Sticker Grid
+            // Horizontal Scrolling Category Chip Bar + Pinned 'Sort By' Dropdown right above the Main Sticker Grid
             item(key = "filter_chips") {
-                LazyRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("sticker_category_chip_bar"),
+                var sortMenuExpanded by remember { mutableStateOf(false) }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(DiscoverFilter.entries) { filter ->
-                        val selected = selectedFilter == filter
-                        val chipIcon = when (filter) {
-                            DiscoverFilter.ALL -> Icons.Default.AutoAwesome
-                            DiscoverFilter.TRENDING -> Icons.Default.Whatshot
-                            DiscoverFilter.ANIMATED -> Icons.Default.Bolt
-                            DiscoverFilter.MEMES -> Icons.Default.Mood
-                            DiscoverFilter.VOICED -> Icons.AutoMirrored.Filled.VolumeUp
-                            DiscoverFilter.FAVORITES -> Icons.Default.Favorite
-                            DiscoverFilter.OFFLINE -> Icons.Default.DownloadDone
+                    LazyRow(
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("sticker_category_chip_bar"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(DiscoverFilter.entries) { filter ->
+                            val selected = selectedFilter == filter
+                            val chipIcon = when (filter) {
+                                DiscoverFilter.ALL -> Icons.Default.AutoAwesome
+                                DiscoverFilter.TRENDING -> Icons.Default.Whatshot
+                                DiscoverFilter.ANIMATED -> Icons.Default.Bolt
+                                DiscoverFilter.MEMES -> Icons.Default.Mood
+                                DiscoverFilter.VOICED -> Icons.AutoMirrored.Filled.VolumeUp
+                                DiscoverFilter.FAVORITES -> Icons.Default.Favorite
+                                DiscoverFilter.OFFLINE -> Icons.Default.DownloadDone
+                            }
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectFilter(filter) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = chipIcon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = if (filter == DiscoverFilter.FAVORITES && favoriteStickerIds.isNotEmpty()) {
+                                            "${filter.label} (${favoriteStickerIds.size})"
+                                        } else {
+                                            filter.label
+                                        },
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                },
+                                modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}"),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = WhatsAppEmerald,
+                                    selectedLabelColor = Color(0xFF04210F),
+                                    selectedLeadingIconColor = Color(0xFF04210F),
+                                    containerColor = CarbonSurface,
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    iconColor = if (filter == DiscoverFilter.FAVORITES) HyperMagenta else CyberGold
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = OutlineCarbon,
+                                    selectedBorderColor = WhatsAppEmerald
+                                )
+                            )
                         }
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onSelectFilter(filter) },
-                            leadingIcon = {
+                    }
+
+                    // Sort By Dropdown Trigger (Newest, Most Popular, Most Favorited)
+                    Box {
+                        Surface(
+                            onClick = { sortMenuExpanded = true },
+                            shape = RoundedCornerShape(14.dp),
+                            color = ElevatedCarbon,
+                            border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .testTag("sort_by_dropdown_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                 Icon(
-                                    imageVector = chipIcon,
-                                    contentDescription = null,
+                                    imageVector = Icons.AutoMirrored.Filled.Sort,
+                                    contentDescription = "Sort stickers",
+                                    tint = CyberGold,
                                     modifier = Modifier.size(16.dp)
                                 )
-                            },
-                            label = {
                                 Text(
-                                    text = if (filter == DiscoverFilter.FAVORITES && favoriteStickerIds.isNotEmpty()) {
-                                        "${filter.label} (${favoriteStickerIds.size})"
-                                    } else {
-                                        filter.label
-                                    },
-                                    style = MaterialTheme.typography.labelLarge
+                                    text = selectedSortOrder.label,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    maxLines = 1
                                 )
-                            },
-                            modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = WhatsAppEmerald,
-                                selectedLabelColor = Color(0xFF04210F),
-                                selectedLeadingIconColor = Color(0xFF04210F),
-                                containerColor = CarbonSurface,
-                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                iconColor = if (filter == DiscoverFilter.FAVORITES) HyperMagenta else CyberGold
-                            ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = selected,
-                                borderColor = OutlineCarbon,
-                                selectedBorderColor = WhatsAppEmerald
-                            )
-                        )
+                                Icon(
+                                    imageVector = Icons.Default.ArrowDropDown,
+                                    contentDescription = "Open sort menu",
+                                    tint = CyberGold,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = sortMenuExpanded,
+                            onDismissRequest = { sortMenuExpanded = false },
+                            containerColor = CarbonSurface,
+                            border = BorderStroke(1.dp, OutlineCarbon),
+                            modifier = Modifier.testTag("sort_by_dropdown_menu")
+                        ) {
+                            StickerSortOrder.entries.forEach { order ->
+                                val isSelected = selectedSortOrder == order
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = order.label,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                            ),
+                                            color = if (isSelected) WhatsAppEmerald else Color.White
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "Selected sort order",
+                                                tint = WhatsAppEmerald,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        sortMenuExpanded = false
+                                        onSelectSortOrder(order)
+                                    },
+                                    modifier = Modifier.testTag("sort_option_${order.name.lowercase()}")
+                                )
+                            }
+                        }
                     }
                 }
             }

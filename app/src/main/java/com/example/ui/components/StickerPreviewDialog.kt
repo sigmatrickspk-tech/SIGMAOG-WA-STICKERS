@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -9,6 +10,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,18 +40,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.OfflinePin
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -54,6 +66,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -84,6 +98,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.audio.MemeSoundEffect
+import com.example.data.AudioTrimRange
 import com.example.data.RealInternetMeme
 import com.example.data.StickerAnimationStyle
 import com.example.data.StickerEntity
@@ -113,6 +128,9 @@ fun StickerPreviewDialog(
     isSavedOffline: Boolean,
     offlineDownloadProgress: Float?,
     isPlayingVoice: Boolean,
+    audioTrimRange: AudioTrimRange = AudioTrimRange(),
+    onSaveAudioTrim: (startFraction: Float, endFraction: Float) -> Unit = { _, _ -> },
+    onPreviewTrimmedAudio: (startFraction: Float, endFraction: Float) -> Unit = { _, _ -> },
     onToggleFavorite: () -> Unit,
     onSaveOffline: () -> Unit,
     onAddToWhatsApp: () -> Unit,
@@ -517,6 +535,20 @@ fun StickerPreviewDialog(
                     }
                 }
 
+                // Simple Audio Trimming UI for Voiced Stickers
+                val isVoicedSticker = sticker.soundEffectKey.isNotBlank() ||
+                    sticker.voiceAudioPath.isNotBlank() ||
+                    sticker.voiceText.isNotBlank()
+                if (isVoicedSticker) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    AudioTrimControlCard(
+                        stickerId = sticker.id,
+                        savedRange = audioTrimRange,
+                        onSaveRange = onSaveAudioTrim,
+                        onPreviewSegment = onPreviewTrimmedAudio
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
 
                 // Sigma Face Offline Download Progress Indicator
@@ -591,7 +623,7 @@ fun StickerPreviewDialog(
                     }
 
                     OutlinedButton(
-                        onClick = { onShareSticker(sticker.voiceAudioPath.isNotBlank()) },
+                        onClick = { onShareSticker(false) },
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -602,12 +634,177 @@ fun StickerPreviewDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Share,
-                            contentDescription = "Share sticker via WhatsApp or social media",
+                            contentDescription = "Export sticker image via native share sheet",
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Share", style = MaterialTheme.typography.labelLarge)
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact audio trimming control inside StickerPreviewDialog allowing users to select
+ * the exact start and end segment of the meme audio that plays when the sticker is tapped.
+ */
+@Composable
+private fun AudioTrimControlCard(
+    stickerId: String,
+    savedRange: AudioTrimRange,
+    onSaveRange: (Float, Float) -> Unit,
+    onPreviewSegment: (Float, Float) -> Unit
+) {
+    var trimSlider by remember(stickerId, savedRange) {
+        mutableStateOf(savedRange.startFraction.coerceIn(0f, 0.9f)..savedRange.endFraction.coerceIn(0.1f, 1f))
+    }
+    val startPct = (trimSlider.start * 100f).roundToInt().coerceIn(0, 90)
+    val endPct = (trimSlider.endInclusive * 100f).roundToInt().coerceIn(10, 100)
+    val isTrimmed = startPct > 0 || endPct < 100
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("audio_trim_section"),
+        shape = RoundedCornerShape(16.dp),
+        color = ElevatedCarbon,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isTrimmed) CyberGold.copy(alpha = 0.65f) else OutlineCarbon
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ContentCut,
+                        contentDescription = null,
+                        tint = CyberGold,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Trim Meme Audio",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = ObsidianBg,
+                    border = BorderStroke(1.dp, if (isTrimmed) CyberGold.copy(alpha = 0.6f) else OutlineCarbon)
+                ) {
+                    Text(
+                        text = if (isTrimmed) "$startPct% – $endPct%" else "Full Clip (0% – 100%)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (isTrimmed) CyberGold else ElectricCyan,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            RangeSlider(
+                value = trimSlider,
+                onValueChange = { rawRange ->
+                    val s = rawRange.start.coerceIn(0f, 0.90f)
+                    val e = rawRange.endInclusive.coerceIn((s + 0.10f).coerceAtMost(1f), 1f)
+                    trimSlider = s..e
+                },
+                onValueChangeFinished = {
+                    onSaveRange(trimSlider.start, trimSlider.endInclusive)
+                },
+                valueRange = 0f..1f,
+                modifier = Modifier.testTag("audio_trim_range_slider"),
+                colors = SliderDefaults.colors(
+                    thumbColor = CyberGold,
+                    activeTrackColor = WhatsAppEmerald,
+                    inactiveTrackColor = ObsidianBg
+                )
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = {
+                        onSaveRange(trimSlider.start, trimSlider.endInclusive)
+                        onPreviewSegment(trimSlider.start, trimSlider.endInclusive)
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = WhatsAppEmerald.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.65f)),
+                    modifier = Modifier.testTag("audio_trim_preview_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Preview trimmed audio segment",
+                            tint = WhatsAppEmerald,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Preview Trim",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = WhatsAppEmerald
+                        )
+                    }
+                }
+
+                if (isTrimmed) {
+                    Surface(
+                        onClick = {
+                            trimSlider = 0f..1f
+                            onSaveRange(0f, 1f)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = ObsidianBg,
+                        border = BorderStroke(1.dp, OutlineCarbon),
+                        modifier = Modifier.testTag("audio_trim_reset_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Reset audio trim",
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Reset",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ElectricCyan
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "Drag handles to trim SFX",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -696,30 +893,82 @@ private fun SigmaFaceDownloadStatusBar(
                     )
                 }
 
-                OutlinedButton(
-                    onClick = onSaveOffline,
-                    enabled = !isDownloading,
-                    modifier = Modifier
-                        .height(34.dp)
-                        .testTag("preview_save_offline_btn"),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (isCompleted) WhatsAppEmerald.copy(alpha = 0.6f) else ElectricCyan.copy(alpha = 0.7f)
-                    ),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = if (isCompleted) WhatsAppEmerald else ElectricCyan
-                    )
+                BadgedBox(
+                    badge = {
+                        if (isCompleted && !isDownloading) {
+                            Badge(
+                                containerColor = WhatsAppEmerald,
+                                contentColor = Color(0xFF04210F),
+                                modifier = Modifier.testTag("save_sticker_cached_badge")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Pack cached for offline use",
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            }
+                        }
+                    }
                 ) {
-                    Text(
-                        text = when {
-                            isDownloading -> "Saving..."
-                            isCompleted -> "Re-Save"
-                            else -> "Save Offline"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
-                    )
+                    OutlinedButton(
+                        onClick = onSaveOffline,
+                        enabled = !isDownloading,
+                        modifier = Modifier
+                            .height(36.dp)
+                            .testTag("preview_save_offline_btn"),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isCompleted) WhatsAppEmerald.copy(alpha = 0.75f) else ElectricCyan.copy(alpha = 0.7f)
+                        ),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = if (isCompleted) WhatsAppEmerald else ElectricCyan
+                        )
+                    ) {
+                        Text(
+                            text = when {
+                                isDownloading -> "Saving..."
+                                isCompleted -> "Save Sticker"
+                                else -> "Save Sticker"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+                }
+            }
+
+            // Notification pill informing the user once the sticker pack is cached for offline use
+            AnimatedVisibility(
+                visible = isCompleted && !isDownloading,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("offline_cached_notice"),
+                    shape = RoundedCornerShape(10.dp),
+                    color = WhatsAppEmerald.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.5f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.OfflinePin,
+                            contentDescription = null,
+                            tint = WhatsAppEmerald,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Pack cached & available for offline use",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = WhatsAppEmerald
+                        )
+                    }
                 }
             }
 
