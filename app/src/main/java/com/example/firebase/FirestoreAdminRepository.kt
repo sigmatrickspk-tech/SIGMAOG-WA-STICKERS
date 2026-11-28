@@ -2,6 +2,9 @@ package com.example.firebase
 
 import android.content.Context
 import com.example.R
+import com.example.data.RealInternetMeme
+import com.example.data.UserInterestProfile
+import com.example.security.SecurityUtils
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -12,11 +15,12 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
+import org.json.JSONObject
 import java.util.UUID
 
 /**
  * Cloud Firestore repository targeting the provisioned named database ID (`R.string.firestore_database_id`).
- * Manages admin sticker packs, AutoCarouselBanner ad slides, and user support tickets.
+ * Manages admin sticker packs, AutoCarouselBanner ad slides, user support tickets, favorites, trending memes, and user interests.
  */
 class FirestoreAdminRepository(context: Context) {
 
@@ -27,6 +31,9 @@ class FirestoreAdminRepository(context: Context) {
         private const val COL_TICKETS = "support_tickets"
         private const val COL_FAVORITES = "favorites"
         private const val COL_ADMINS = "admins"
+        private const val COL_TRENDING_MEMES = "trending_memes"
+        private const val COL_USER_INTERESTS = "user_interests"
+        private val RULES_HTTPS_REGEX = Regex("^https://[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(/.*)?$")
     }
 
     private val appContext = context.applicationContext
@@ -426,6 +433,168 @@ class FirestoreAdminRepository(context: Context) {
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
         }
+    }
+
+    // --- Trending Memes Sync ---
+
+    fun observeTrendingMemes(): Flow<List<CloudTrendingMeme>> = callbackFlow {
+        if (auth.currentUser == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val registration = db.collection(COL_TRENDING_MEMES)
+            .limit(40)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val items = snapshot?.documents?.mapNotNull { doc ->
+                    doc.toObject(
+                        CloudTrendingMeme::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }.orEmpty().sortedWith(
+                    compareByDescending<CloudTrendingMeme> { it.heatScore }
+                        .thenByDescending { it.updatedAt?.seconds ?: 0L }
+                )
+                trySend(items)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    suspend fun syncTrendingMemesToFirestore(memes: List<RealInternetMeme>): Result<Int> = runCatching {
+        val uid = auth.currentUser?.uid ?: return@runCatching 0
+        if (memes.isEmpty()) return@runCatching 0
+        val isAdmin = checkIsAdmin()
+        var syncedCount = 0
+
+        for (meme in memes.take(25)) {
+            val safeUrl = SecurityUtils.validateSafeHttpsUrl(meme.imageUrl) ?: continue
+            if (safeUrl.length !in 10..500 || !RULES_HTTPS_REGEX.matches(safeUrl)) continue
+
+            val safeId = sanitizeDocId(meme.id)
+            val path = "$COL_TRENDING_MEMES/$safeId"
+            val safeTitle = meme.title.trim().ifBlank { "Viral Meme" }.take(120)
+            val safeSource = meme.source.trim().ifBlank { "Social Feed" }.take(40)
+            val safeSfxKey = meme.suggestedSfx.key.trim().ifBlank { "VINE_BOOM" }.take(40)
+            val safeVinglish = meme.suggestedVinglish.trim().take(120)
+            val safeHeat = meme.heatScore.coerceIn(0, 100)
+
+            try {
+                val docRef = db.collection(COL_TRENDING_MEMES).document(safeId)
+                val existing = docRef.get().await()
+                if (!existing.exists()) {
+                    val createPayload = mapOf(
+                        "title" to safeTitle,
+                        "imageUrl" to safeUrl,
+                        "source" to safeSource,
+                        "animatedFormat" to meme.isAnimatedFormat,
+                        "suggestedSfxKey" to safeSfxKey,
+                        "suggestedVinglish" to safeVinglish,
+                        "syncedByUid" to uid,
+                        "heatScore" to safeHeat,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    docRef.set(createPayload).await()
+                    syncedCount++
+                } else {
+                    val ownerUid = existing.getString("syncedByUid")
+                    if (ownerUid == uid || isAdmin) {
+                        val updatePayload = mapOf(
+                            "title" to safeTitle,
+                            "imageUrl" to safeUrl,
+                            "source" to safeSource,
+                            "animatedFormat" to meme.isAnimatedFormat,
+                            "suggestedSfxKey" to safeSfxKey,
+                            "suggestedVinglish" to safeVinglish,
+                            "heatScore" to safeHeat,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        docRef.update(updatePayload).await()
+                        syncedCount++
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.WRITE, path)
+            }
+        }
+        syncedCount
+    }
+
+    // --- User Interest Profile Sync (Owner-Only) ---
+
+    fun observeUserInterestProfile(): Flow<CloudUserInterestProfile?> = callbackFlow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            trySend(null)
+            close()
+            return@callbackFlow
+        }
+        val registration = db.collection(COL_USER_INTERESTS)
+            .document(uid)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val profile = if (snapshot != null && snapshot.exists()) {
+                    snapshot.toObject(
+                        CloudUserInterestProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                } else {
+                    null
+                }
+                trySend(profile)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    suspend fun saveUserInterestProfile(profile: UserInterestProfile): Result<Unit> = runCatching {
+        val uid = auth.currentUser?.uid ?: return@runCatching
+        val path = "$COL_USER_INTERESTS/$uid"
+        val cleanTopics = profile.selectedTopics
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(10)
+        val topicJson = encodeIntMapJson(profile.topicWeights, maxChars = 3900)
+        val catJson = encodeIntMapJson(profile.categoryWeights, maxChars = 3900)
+        val sfxJson = encodeIntMapJson(profile.sfxWeights, maxChars = 1900)
+        val payload = mapOf(
+            "userId" to uid,
+            "selectedTopics" to cleanTopics,
+            "topicWeightsJson" to topicJson,
+            "categoryWeightsJson" to catJson,
+            "sfxWeightsJson" to sfxJson,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        try {
+            db.collection(COL_USER_INTERESTS).document(uid).set(payload).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+        }
+    }
+
+    private fun encodeIntMapJson(map: Map<String, Int>, maxChars: Int): String {
+        val root = JSONObject()
+        map.entries
+            .sortedByDescending { it.value }
+            .take(40)
+            .forEach { (k, v) ->
+                if (k.isNotBlank() && v > 0) {
+                    root.put(k.take(40), v.coerceAtMost(10_000))
+                }
+            }
+        val raw = root.toString()
+        return if (raw.length <= maxChars) raw else "{}"
     }
 
     private fun sanitizeDocId(raw: String): String {

@@ -14,18 +14,25 @@ import com.example.data.AdBannerEntity
 import com.example.data.AppSettings
 import com.example.data.AudioTrimRange
 import com.example.data.EditorTextPosition
+import com.example.data.InterestRecommendationEngine
+import com.example.data.InterestSignalType
 import com.example.data.MemeTemplateStyle
 import com.example.data.PackWithStickers
 import com.example.data.PreferencesManager
 import com.example.data.RealInternetMeme
 import com.example.data.RealMemeApiService
+import com.example.data.RecommendedSticker
 import com.example.data.StickerAiStyle
 import com.example.data.StickerAnimationStyle
 import com.example.data.StickerCutoutShape
 import com.example.data.StickerEntity
 import com.example.data.StickerRepository
 import com.example.data.SupportTicketEntity
+import com.example.data.UserInterestProfile
+import com.example.data.UserInterestTopic
 import com.example.firebase.CloudAdBanner
+import com.example.firebase.CloudTrendingMeme
+import com.example.firebase.CloudUserInterestProfile
 import com.example.firebase.FirestoreAdminRepository
 import com.example.security.SecurityUtils
 import com.example.whatsapp.WhatsAppExportResult
@@ -34,8 +41,10 @@ import com.example.worker.TrendWorkScheduler
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
+import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,6 +61,7 @@ import kotlinx.coroutines.withContext
 private const val TAG = "SigmaOGViewModel"
 
 enum class DiscoverFilter(val label: String) {
+    FOR_YOU("For You"),
     ALL("All"),
     TRENDING("Trending"),
     ANIMATED("Animated"),
@@ -62,13 +72,14 @@ enum class DiscoverFilter(val label: String) {
 }
 
 enum class StickerSortOrder(val label: String) {
-    NEWEST("Newest"),
+    FOR_YOU("For You"),
     MOST_POPULAR("Most Popular"),
+    NEWEST("Newest"),
     MOST_FAVORITED("Most Favorited");
 
     companion object {
         fun fromString(raw: String): StickerSortOrder {
-            return entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: MOST_POPULAR
+            return entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: FOR_YOU
         }
     }
 }
@@ -151,8 +162,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val settings: StateFlow<AppSettings> = preferences.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettings())
 
+    private val _cloudInterestProfile = MutableStateFlow<CloudUserInterestProfile?>(null)
+
+    val userInterestProfile: StateFlow<UserInterestProfile> = combine(
+        settings,
+        _cloudInterestProfile
+    ) { appSettings, cloud ->
+        val local = appSettings.toInterestProfile()
+        if (cloud == null) {
+            local
+        } else {
+            val cloudTopics = cloud.selectedTopics.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+            UserInterestProfile(
+                selectedTopics = local.selectedTopics + cloudTopics,
+                topicWeights = mergeMaxWeightMaps(local.topicWeights, parseWeightMapJson(cloud.topicWeightsJson)),
+                categoryWeights = mergeMaxWeightMaps(local.categoryWeights, parseWeightMapJson(cloud.categoryWeightsJson)),
+                sfxWeights = mergeMaxWeightMaps(local.sfxWeights, parseWeightMapJson(cloud.sfxWeightsJson))
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserInterestProfile())
+
     private val _realInternetMemes = MutableStateFlow<List<RealInternetMeme>>(emptyList())
-    val realInternetMemes: StateFlow<List<RealInternetMeme>> = _realInternetMemes.asStateFlow()
+    private val _cloudTrendingMemes = MutableStateFlow<List<CloudTrendingMeme>>(emptyList())
+
+    val realInternetMemes: StateFlow<List<RealInternetMeme>> = combine(
+        _realInternetMemes,
+        _cloudTrendingMemes,
+        userInterestProfile
+    ) { live, cloud, profile ->
+        val mappedCloud = cloud.map { cm ->
+            RealInternetMeme(
+                id = cm.id,
+                title = cm.title,
+                imageUrl = cm.imageUrl,
+                source = cm.source,
+                isAnimatedFormat = cm.animatedFormat,
+                suggestedSfx = MemeSoundEffect.fromKey(cm.suggestedSfxKey),
+                suggestedVinglish = cm.suggestedVinglish,
+                heatScore = cm.heatScore
+            )
+        }
+        val merged = (live + mappedCloud).distinctBy { it.imageUrl }
+        InterestRecommendationEngine.rankTrendingMemesForUser(merged, profile)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _isLoadingRealMemes = MutableStateFlow(false)
     val isLoadingRealMemes: StateFlow<Boolean> = _isLoadingRealMemes.asStateFlow()
@@ -168,7 +220,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val selectedSortOrder: StateFlow<StickerSortOrder> = settings
         .map { StickerSortOrder.fromString(it.preferredSortOrder) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StickerSortOrder.MOST_POPULAR)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StickerSortOrder.FOR_YOU)
 
     private val _cloudFavoriteStickerIds = MutableStateFlow<Set<String>>(emptySet())
     val favoriteStickerIds: StateFlow<Set<String>> = combine(
@@ -178,13 +230,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         cloudFavs + appSettings.localFavoriteStickerIds
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
+    val recommendedForYouStickers: StateFlow<List<RecommendedSticker>> = combine(
+        publishedPacks,
+        userInterestProfile,
+        favoriteStickerIds,
+        settings
+    ) { packs, profile, favIds, appSettings ->
+        val candidates = packs.flatMap { pws ->
+            pws.orderedStickers.map { sticker -> sticker to pws }
+        }
+        InterestRecommendationEngine.rankStickersForUser(
+            candidates = candidates,
+            profile = profile,
+            favoriteStickerIds = favIds,
+            usageCounts = appSettings.stickerUsageCounts,
+            recentlyUsedIds = appSettings.recentlyUsedStickerIds
+        ).take(12)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val settingsAndInterestProfile = combine(settings, userInterestProfile) { appSettings, profile ->
+        appSettings to profile
+    }
+
     val filteredPacks: StateFlow<List<PackWithStickers>> = combine(
         publishedPacks,
         searchQuery,
         selectedFilter,
         favoriteStickerIds,
-        settings
-    ) { packs, query, filter, favIds, appSettings ->
+        settingsAndInterestProfile
+    ) { packs, query, filter, favIds, (appSettings, profile) ->
         val q = query.trim().lowercase()
         val sortOrder = StickerSortOrder.fromString(appSettings.preferredSortOrder)
         val usageCounts = appSettings.stickerUsageCounts
@@ -192,6 +266,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val matched = packs.filter { pws ->
             val p = pws.pack
             val matchesFilter = when (filter) {
+                DiscoverFilter.FOR_YOU -> true
                 DiscoverFilter.ALL -> true
                 DiscoverFilter.TRENDING -> p.isTrending
                 DiscoverFilter.ANIMATED -> p.isAnimated
@@ -215,7 +290,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             matchesFilter && matchesQuery
         }
 
-        when (sortOrder) {
+        val effectiveSort = if (filter == DiscoverFilter.FOR_YOU) StickerSortOrder.FOR_YOU else sortOrder
+        when (effectiveSort) {
+            StickerSortOrder.FOR_YOU -> matched.sortedByDescending { pws ->
+                InterestRecommendationEngine.scorePackForUser(
+                    packWithStickers = pws,
+                    profile = profile,
+                    favoriteStickerIds = favIds,
+                    usageCounts = usageCounts,
+                    recentlyUsedIds = appSettings.recentlyUsedStickerIds
+                )
+            }
             StickerSortOrder.NEWEST -> matched.sortedByDescending { it.pack.createdAt }
             StickerSortOrder.MOST_POPULAR -> matched.sortedByDescending { pws ->
                 pws.pack.trendHeatScore + pws.stickers.sumOf { (usageCounts[it.id] ?: 0) * 10 }
@@ -232,8 +317,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         searchQuery,
         selectedFilter,
         favoriteStickerIds,
-        settings
-    ) { packs, query, filter, favIds, appSettings ->
+        settingsAndInterestProfile
+    ) { packs, query, filter, favIds, (appSettings, profile) ->
         val q = query.trim().lowercase()
         val sortOrder = StickerSortOrder.fromString(appSettings.preferredSortOrder)
         val usageCounts = appSettings.stickerUsageCounts
@@ -243,6 +328,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }.filter { (sticker, pws) ->
             val p = pws.pack
             val matchesFilter = when (filter) {
+                DiscoverFilter.FOR_YOU -> true
                 DiscoverFilter.ALL -> true
                 DiscoverFilter.TRENDING -> p.isTrending
                 DiscoverFilter.ANIMATED -> p.isAnimated || sticker.animationStyle.isNotBlank()
@@ -263,7 +349,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             matchesFilter && matchesQuery
         }
 
-        when (sortOrder) {
+        val effectiveSort = if (filter == DiscoverFilter.FOR_YOU) StickerSortOrder.FOR_YOU else sortOrder
+        when (effectiveSort) {
+            StickerSortOrder.FOR_YOU -> InterestRecommendationEngine.rankStickersForUser(
+                candidates = matched,
+                profile = profile,
+                favoriteStickerIds = favIds,
+                usageCounts = usageCounts,
+                recentlyUsedIds = appSettings.recentlyUsedStickerIds
+            ).map { it.sticker to it.packWithStickers }
             StickerSortOrder.NEWEST -> matched.sortedWith(
                 compareByDescending<Pair<StickerEntity, PackWithStickers>> { (_, pws) -> pws.pack.createdAt }
                     .thenByDescending { (sticker, _) -> sticker.orderIndex }
@@ -320,6 +414,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
+    private var cloudBannersJob: Job? = null
+    private var cloudFavoritesJob: Job? = null
+    private var cloudTrendingMemesJob: Job? = null
+    private var cloudInterestProfileJob: Job? = null
+    private var searchInterestSignalJob: Job? = null
+    private var lastObservedUid: String? = null
+
+    private val authStateListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+        val newUid = firebaseAuth.currentUser?.uid
+        if (newUid != lastObservedUid) {
+            lastObservedUid = newUid
+            restartCloudObservers()
+        }
+    }
+
     init {
         viewModelScope.launch(Dispatchers.IO) {
             preferences.recordAppSessionStart()
@@ -332,16 +441,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             delay(300L)
             voiceManager.preloadAllSoundEffects()
         }
-        observeCloudActiveBanners()
-        observeCloudFavorites()
+        lastObservedUid = FirebaseAuth.getInstance().currentUser?.uid
+        restartCloudObservers()
+        FirebaseAuth.getInstance().addAuthStateListener(authStateListener)
         viewModelScope.launch {
             delay(250L)
             refreshRealInternetMemes()
         }
     }
 
+    private fun restartCloudObservers() {
+        observeCloudActiveBanners()
+        observeCloudFavorites()
+        observeCloudTrendingMemes()
+        observeCloudInterestProfile()
+    }
+
+    private fun observeCloudInterestProfile() {
+        cloudInterestProfileJob?.cancel()
+        cloudInterestProfileJob = viewModelScope.launch {
+            cloudRepo.observeUserInterestProfile()
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError != null) {
+                        Log.w(TAG, "Cloud interest profile listener warning: ${fsError.code}")
+                    } else if (error is CancellationException) {
+                        throw error
+                    }
+                }
+                .collect { profile ->
+                    _cloudInterestProfile.value = profile
+                }
+        }
+    }
+
+    private fun observeCloudTrendingMemes() {
+        cloudTrendingMemesJob?.cancel()
+        cloudTrendingMemesJob = viewModelScope.launch {
+            cloudRepo.observeTrendingMemes()
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError != null) {
+                        Log.w(TAG, "Cloud trending memes listener warning: ${fsError.code}")
+                    } else if (error is CancellationException) {
+                        throw error
+                    }
+                }
+                .collect { memes ->
+                    _cloudTrendingMemes.value = memes
+                }
+        }
+    }
+
     private fun observeCloudFavorites() {
-        viewModelScope.launch {
+        cloudFavoritesJob?.cancel()
+        cloudFavoritesJob = viewModelScope.launch {
             cloudRepo.observeFavoriteStickerIds()
                 .catch { error ->
                     val fsError = generateSequence(error) { it.cause }
@@ -359,8 +517,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleInterestTopic(topic: UserInterestTopic) {
+        viewModelScope.launch {
+            val updated = preferences.toggleInterestTopic(topic.name)
+            syncInterestProfileToCloud(updated)
+        }
+    }
+
+    private fun trackStickerInterest(stickerId: String, signal: InterestSignalType) {
+        if (stickerId.isBlank()) return
+        val match = publishedPacks.value.firstNotNullOfOrNull { pws ->
+            pws.orderedStickers.firstOrNull { it.id == stickerId }?.let { it to pws.pack }
+        } ?: return
+        val (sticker, pack) = match
+        val topics = InterestRecommendationEngine.inferTopicsForSticker(sticker, pack)
+        viewModelScope.launch {
+            val updated = preferences.recordInterestSignal(
+                topics = topics,
+                category = pack.category,
+                soundEffectKey = sticker.soundEffectKey,
+                weightDelta = signal.weight
+            )
+            syncInterestProfileToCloud(updated)
+        }
+    }
+
+    private fun trackPackInterest(packWithStickers: PackWithStickers, signal: InterestSignalType) {
+        val sampleSticker = packWithStickers.orderedStickers.firstOrNull() ?: return
+        val topics = InterestRecommendationEngine.inferTopicsForSticker(sampleSticker, packWithStickers.pack)
+        viewModelScope.launch {
+            val updated = preferences.recordInterestSignal(
+                topics = topics,
+                category = packWithStickers.pack.category,
+                soundEffectKey = sampleSticker.soundEffectKey,
+                weightDelta = signal.weight
+            )
+            syncInterestProfileToCloud(updated)
+        }
+    }
+
+    private suspend fun syncInterestProfileToCloud(profile: UserInterestProfile) {
+        if (FirebaseAuth.getInstance().currentUser == null) return
+        cloudRepo.saveUserInterestProfile(profile)
+            .onFailure { Log.w(TAG, "Interest profile cloud sync skipped: ${it.message}") }
+    }
+
     fun recordRecentStickerInteraction(stickerId: String) {
         if (stickerId.isBlank()) return
+        trackStickerInterest(stickerId, InterestSignalType.PREVIEW)
         viewModelScope.launch {
             preferences.recordRecentlyUsedSticker(stickerId)
         }
@@ -370,6 +574,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         recordRecentStickerInteraction(sticker.id)
         val hasFirebaseUser = FirebaseAuth.getInstance().currentUser != null
         val wasFavorited = sticker.id in favoriteStickerIds.value
+        if (!wasFavorited) {
+            trackStickerInterest(sticker.id, InterestSignalType.FAVORITE)
+        }
 
         if (!hasFirebaseUser) {
             viewModelScope.launch {
@@ -417,7 +624,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun observeCloudActiveBanners() {
-        viewModelScope.launch {
+        cloudBannersJob?.cancel()
+        cloudBannersJob = viewModelScope.launch {
             cloudRepo.observeAdBanners(isAdminMode = false)
                 .catch { error ->
                     val fsError = generateSequence(error) { it.cause }
@@ -443,6 +651,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val memes = realMemeApi.fetchLiveRealMemes()
                 if (memes.isNotEmpty()) {
                     _realInternetMemes.value = memes
+                    if (FirebaseAuth.getInstance().currentUser != null) {
+                        cloudRepo.syncTrendingMemesToFirestore(memes)
+                            .onFailure { Log.w(TAG, "Cloud trending memes sync skipped: ${it.message}") }
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -474,6 +686,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     bmp.recycle()
                     refreshOfflineStorageSize()
                     voiceManager.playMemeSoundEffectPreview(meme.suggestedSfx)
+                    val memeTopics = InterestRecommendationEngine.inferTopicsForMeme(meme)
+                    val updatedProfile = preferences.recordInterestSignal(
+                        topics = memeTopics,
+                        category = "Real Memes",
+                        soundEffectKey = meme.suggestedSfx.key,
+                        weightDelta = InterestSignalType.SAVE_OFFLINE.weight
+                    )
+                    syncInterestProfileToCloud(updatedProfile)
                     _snackbarMessage.value = "Saved real meme to 'Live Internet Memes' pack with ${meme.suggestedSfx.displayName}!"
                     onSavedPack(packId)
                 }
@@ -490,6 +710,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
+        searchInterestSignalJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length >= 3) {
+            searchInterestSignalJob = viewModelScope.launch {
+                delay(900L)
+                val topics = InterestRecommendationEngine.inferTopicsForQuery(trimmed)
+                if (topics.isNotEmpty()) {
+                    val updated = preferences.recordInterestSignal(
+                        topics = topics,
+                        weightDelta = InterestSignalType.SEARCH.weight
+                    )
+                    syncInterestProfileToCloud(updated)
+                }
+            }
+        }
     }
 
     fun selectFilter(filter: DiscoverFilter) {
@@ -556,6 +791,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addPackToWhatsApp(pack: PackWithStickers) {
+        trackPackInterest(pack, InterestSignalType.WHATSAPP_EXPORT)
         viewModelScope.launch {
             val readyPack = if (!pack.pack.isDownloadedOffline) {
                 repository.downloadPackOffline(pack.pack.id) ?: pack
@@ -595,6 +831,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val current = _stickerOfflineProgressMap.value[sticker.id]
         if (current != null && current < 1f) return
         recordRecentStickerInteraction(sticker.id)
+        trackStickerInterest(sticker.id, InterestSignalType.SAVE_OFFLINE)
         viewModelScope.launch {
             try {
                 _stickerOfflineProgressMap.value = _stickerOfflineProgressMap.value + (sticker.id to 0.08f)
@@ -622,6 +859,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun shareSticker(sticker: StickerEntity, includeVoice: Boolean = false) {
         recordRecentStickerInteraction(sticker.id)
+        trackStickerInterest(sticker.id, InterestSignalType.SHARE)
         viewModelScope.launch {
             try {
                 val readyFile = withContext(Dispatchers.IO) {
@@ -661,6 +899,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onComplete: () -> Unit = {}
     ) {
         recordRecentStickerInteraction(sticker.id)
+        trackStickerInterest(sticker.id, InterestSignalType.EDIT)
         viewModelScope.launch {
             try {
                 val editedFile = repository.renderEditedStickerForShare(
@@ -708,6 +947,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onComplete: () -> Unit = {}
     ) {
         recordRecentStickerInteraction(sticker.id)
+        trackStickerInterest(sticker.id, InterestSignalType.EDIT)
         viewModelScope.launch {
             try {
                 val (updatedPack, editedSticker) = repository.saveEditedStickerToPack(
@@ -954,19 +1194,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun scanViralTrendsNow() {
         if (_trendScanState.value is TrendScanUiState.Scanning) return
+        TrendWorkScheduler.triggerImmediateTrendSync(appContext)
         viewModelScope.launch {
             _trendScanState.value = TrendScanUiState.Scanning
             try {
+                val liveMemes = realMemeApi.fetchLiveRealMemes()
+                var syncedMemes = 0
+                if (liveMemes.isNotEmpty()) {
+                    _realInternetMemes.value = liveMemes
+                    if (FirebaseAuth.getInstance().currentUser != null) {
+                        syncedMemes = cloudRepo.syncTrendingMemesToFirestore(liveMemes).getOrDefault(0)
+                    }
+                }
+
                 val existingNames = allPacks.value.map { it.pack.name }
                 val discovered = aiService.discoverTrendingStickerPacks(existingNames)
                 val added = repository.ingestDiscoveredTrends(discovered)
                 preferences.recordTrendSyncTimestamp()
                 refreshOfflineStorageSize()
                 _trendScanState.value = TrendScanUiState.Success(added)
-                _snackbarMessage.value = if (added > 0) {
-                    "Discovered $added new viral voiced sticker packs & saved offline!"
-                } else {
-                    "Trend radar scanned — all latest packs are already up to date!"
+                _snackbarMessage.value = when {
+                    added > 0 && syncedMemes > 0 ->
+                        "Discovered $added viral packs & synced $syncedMemes trending memes to Firestore!"
+                    added > 0 ->
+                        "Discovered $added new viral voiced sticker packs & saved offline!"
+                    syncedMemes > 0 ->
+                        "Synced $syncedMemes fresh trending social memes to Firestore!"
+                    else ->
+                        "Trend radar scanned — all latest memes & packs are up to date!"
                 }
             } catch (e: TimeoutCancellationException) {
                 _trendScanState.value = TrendScanUiState.Error("Trend radar timed out. Please retry.")
@@ -986,7 +1241,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             preferences.setAutoTrendSync(enabled)
             TrendWorkScheduler.setAutoTrendSync(appContext, enabled)
             _snackbarMessage.value = if (enabled) {
-                "Background Auto-Trend Radar enabled (scans every 6h)."
+                "Background Auto-Trend Radar enabled (scans & syncs every 6h)."
             } else {
                 "Background Auto-Trend Radar paused."
             }
@@ -997,8 +1252,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _offlineBytes.value = repository.calculateOfflineBytes()
     }
 
+    private fun parseWeightMapJson(raw: String): Map<String, Int> {
+        if (raw.isBlank() || raw == "{}") return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val result = HashMap<String, Int>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val value = root.optInt(key, 0)
+                if (value > 0) result[key] = value
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun mergeMaxWeightMaps(a: Map<String, Int>, b: Map<String, Int>): Map<String, Int> {
+        if (b.isEmpty()) return a
+        if (a.isEmpty()) return b
+        val merged = HashMap<String, Int>(a)
+        b.forEach { (k, v) ->
+            merged[k] = maxOf(merged[k] ?: 0, v)
+        }
+        return merged
+    }
+
     override fun onCleared() {
         super.onCleared()
+        FirebaseAuth.getInstance().removeAuthStateListener(authStateListener)
+        cloudBannersJob?.cancel()
+        cloudFavoritesJob?.cancel()
+        cloudTrendingMemesJob?.cancel()
+        cloudInterestProfileJob?.cancel()
+        searchInterestSignalJob?.cancel()
         voiceManager.release()
     }
 }

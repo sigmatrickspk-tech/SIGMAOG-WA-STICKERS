@@ -19,22 +19,27 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21 (required by AGP 9.1 & Gradle 9.3)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.3.1"
 
-      - name: Restore debug signing keystore
+      - name: Ensure environment file & debug signing keystore exist
         run: |
+          touch .env
           if [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
           else
@@ -45,7 +50,7 @@ jobs:
           fi
 
       - name: Build Android APK
-        run: gradle :app:assembleDebug --no-daemon
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
 
       - name: Prepare release APK file
         run: |
@@ -69,9 +74,10 @@ jobs:
             Click below in Chrome or any mobile browser to download and install **SigmaOG WA Stickers**:
 
             **Direct APK Link:**
-            `https://github.com/${{ github.repository }}/releases/latest/download/SigmaOG-WA-Stickers.apk`
+            https://github.com/${{ github.repository }}/releases/latest/download/SigmaOG-WA-Stickers.apk
           files: dist/SigmaOG-WA-Stickers.apk
           make_latest: true
+          overwrite_files: true
 
       - name: Print Direct Download Link in Summary
         run: |

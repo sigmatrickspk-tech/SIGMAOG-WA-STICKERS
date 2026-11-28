@@ -273,6 +273,111 @@
         "category",
         "createdAt"
       ]
+    },
+    "CloudTrendingMeme": {
+      "title": "CloudTrendingMeme",
+      "description": "Trending social media meme metadata periodically fetched by TrendSyncWorker and cached in Firestore.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Trending meme headline or template title (1-120 chars)."
+        },
+        "imageUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Verified HTTPS image URL for the meme."
+        },
+        "source": {
+          "type": "string",
+          "description": "Social media origin tag such as Desi Reddit, Global Memes, Viral Reddit, or Viral Classics."
+        },
+        "animatedFormat": {
+          "type": "boolean",
+          "description": "Whether the meme asset is an animated GIF or WebP."
+        },
+        "suggestedSfxKey": {
+          "type": "string",
+          "description": "Recommended meme sound effect key."
+        },
+        "suggestedVinglish": {
+          "type": "string",
+          "description": "Suggested Desi Vinglish sticker caption."
+        },
+        "syncedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the authenticated client whose background worker synced this record."
+        },
+        "heatScore": {
+          "type": "integer",
+          "description": "Popularity/virality score from 0 to 100 derived from social engagement."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when first synced to Firestore."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last refreshed by the background worker."
+        }
+      },
+      "required": [
+        "title",
+        "imageUrl",
+        "source",
+        "animatedFormat",
+        "suggestedSfxKey",
+        "suggestedVinglish",
+        "syncedByUid",
+        "heatScore",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudUserInterestProfile": {
+      "title": "CloudUserInterestProfile",
+      "description": "Per-user explicit interests and implicit interaction weights powering personalized sticker recommendations.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this interest profile."
+        },
+        "selectedTopics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Explicitly selected user interest topic keys (0-10 entries)."
+        },
+        "topicWeightsJson": {
+          "type": "string",
+          "description": "Compact JSON map of implicit behavioral weights per topic."
+        },
+        "categoryWeightsJson": {
+          "type": "string",
+          "description": "Compact JSON map of implicit behavioral weights per pack category."
+        },
+        "sfxWeightsJson": {
+          "type": "string",
+          "description": "Compact JSON map of implicit behavioral weights per sound effect."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the interest profile was last synced."
+        }
+      },
+      "required": [
+        "userId",
+        "selectedTopics",
+        "topicWeightsJson",
+        "categoryWeightsJson",
+        "sfxWeightsJson",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -305,6 +410,18 @@
         "$ref": "#/entities/AdminRecord"
       },
       "description": "Read-only admin allowlist documents managed server-side."
+    },
+    "/trending_memes/{memeId}": {
+      "schema": {
+        "$ref": "#/entities/CloudTrendingMeme"
+      },
+      "description": "Periodically synced trending social media memes automatically updated by TrendSyncWorker."
+    },
+    "/user_interests/{userId}": {
+      "schema": {
+        "$ref": "#/entities/CloudUserInterestProfile"
+      },
+      "description": "Strictly owner-isolated per-user interest preferences and interaction weights for the For You recommendation engine."
     }
   }
 }

@@ -32,12 +32,14 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -79,7 +81,9 @@ import com.example.R
 import com.example.data.AdBannerEntity
 import com.example.data.PackWithStickers
 import com.example.data.RealInternetMeme
+import com.example.data.RecommendedSticker
 import com.example.data.StickerEntity
+import com.example.data.UserInterestTopic
 import com.example.ui.DiscoverFilter
 import com.example.ui.StickerSortOrder
 import com.example.ui.components.AutoCarouselBanner
@@ -101,6 +105,8 @@ import java.io.File
 fun DiscoverScreen(
     packs: List<PackWithStickers>,
     filteredStickers: List<Pair<StickerEntity, PackWithStickers>>,
+    recommendedForYouStickers: List<RecommendedSticker>,
+    selectedInterestTopics: Set<String>,
     recentlyUsedStickers: List<Pair<StickerEntity, PackWithStickers>>,
     featuredSticker: StickerEntity?,
     favoriteStickerIds: Set<String>,
@@ -122,6 +128,7 @@ fun DiscoverScreen(
     onSearchChange: (String) -> Unit,
     onSelectFilter: (DiscoverFilter) -> Unit,
     onSelectSortOrder: (StickerSortOrder) -> Unit,
+    onToggleInterestTopic: (UserInterestTopic) -> Unit,
     onOpenPack: (String) -> Unit,
     onAddToWhatsApp: (PackWithStickers) -> Unit,
     onDownloadOffline: (String) -> Unit,
@@ -235,6 +242,21 @@ fun DiscoverScreen(
                 }
             }
 
+            // Personalized "Picked For You" Interest Algorithm Feed + Interest Picker
+            if (searchQuery.isBlank() && recommendedForYouStickers.isNotEmpty()) {
+                item(key = "picked_for_you_section") {
+                    PickedForYouSection(
+                        recommendations = recommendedForYouStickers,
+                        selectedInterestTopics = selectedInterestTopics,
+                        favoriteStickerIds = favoriteStickerIds,
+                        playingStickerId = playingStickerId,
+                        onToggleInterestTopic = onToggleInterestTopic,
+                        onStickerTap = onStickerTap,
+                        onToggleFavorite = onToggleFavorite
+                    )
+                }
+            }
+
             // Horizontal Scrolling Category Chip Bar + Pinned 'Sort By' Dropdown right above the Main Sticker Grid
             item(key = "filter_chips") {
                 var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -253,7 +275,8 @@ fun DiscoverScreen(
                         items(DiscoverFilter.entries) { filter ->
                             val selected = selectedFilter == filter
                             val chipIcon = when (filter) {
-                                DiscoverFilter.ALL -> Icons.Default.AutoAwesome
+                                DiscoverFilter.FOR_YOU -> Icons.Default.AutoAwesome
+                                DiscoverFilter.ALL -> Icons.Default.GridView
                                 DiscoverFilter.TRENDING -> Icons.Default.Whatshot
                                 DiscoverFilter.ANIMATED -> Icons.Default.Bolt
                                 DiscoverFilter.MEMES -> Icons.Default.Mood
@@ -580,6 +603,199 @@ fun DiscoverScreen(
                         favoriteStickerIds = favoriteStickerIds,
                         onToggleFavorite = onToggleFavorite
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickedForYouSection(
+    recommendations: List<RecommendedSticker>,
+    selectedInterestTopics: Set<String>,
+    favoriteStickerIds: Set<String>,
+    playingStickerId: String?,
+    onToggleInterestTopic: (UserInterestTopic) -> Unit,
+    onStickerTap: (StickerEntity) -> Unit,
+    onToggleFavorite: (StickerEntity, String) -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("picked_for_you_section"),
+        shape = RoundedCornerShape(22.dp),
+        color = CarbonSurface,
+        border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.42f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            WhatsAppEmerald.copy(alpha = 0.10f),
+                            CarbonSurface
+                        )
+                    )
+                )
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(WhatsAppEmerald.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = WhatsAppEmerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Picked For You",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                        Text(
+                            text = if (selectedInterestTopics.isEmpty()) {
+                                "Learns from your taps • Tap vibes below to tune"
+                            } else {
+                                "Ranked for your ${selectedInterestTopics.size} selected vibe(s) + activity"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ElevatedCarbon,
+                    border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = null,
+                            tint = CyberGold,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Smart Feed",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = CyberGold
+                        )
+                    }
+                }
+            }
+
+            // Interactive User Interest Chips (Explicit Personalization Controls)
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("user_interest_chips_row"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(UserInterestTopic.entries, key = { it.name }) { topic ->
+                    val selected = topic.name in selectedInterestTopics
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onToggleInterestTopic(topic) },
+                        leadingIcon = if (selected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        } else null,
+                        label = {
+                            Text(
+                                text = topic.label,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            )
+                        },
+                        modifier = Modifier.testTag("interest_topic_${topic.name.lowercase()}"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CyberGold,
+                            selectedLabelColor = Color(0xFF1A1200),
+                            selectedLeadingIconColor = Color(0xFF1A1200),
+                            containerColor = ElevatedCarbon,
+                            labelColor = Color.White.copy(alpha = 0.85f)
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = OutlineCarbon,
+                            selectedBorderColor = CyberGold
+                        )
+                    )
+                }
+            }
+
+            // Personalized Sticker Carousel with Match % & Reason Badges
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("picked_for_you_stickers_row"),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(
+                    items = recommendations.take(10),
+                    key = { "foryou_${it.sticker.id}" }
+                ) { rec ->
+                    Column(
+                        modifier = Modifier.width(104.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        StickerThumbnailTile(
+                            sticker = rec.sticker,
+                            isPlayingVoice = playingStickerId == rec.sticker.id,
+                            onClick = { onStickerTap(rec.sticker) },
+                            modifier = Modifier.fillMaxWidth(),
+                            isFavorited = rec.sticker.id in favoriteStickerIds,
+                            onToggleFavorite = {
+                                onToggleFavorite(rec.sticker, rec.packWithStickers.pack.category)
+                            }
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = ElevatedCarbon,
+                            border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "${rec.matchPercent}% • ${rec.reasonLabel}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = WhatsAppEmerald,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

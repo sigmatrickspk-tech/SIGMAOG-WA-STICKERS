@@ -85,6 +85,35 @@ function validFavoritePayload(uid, overrides = {}) {
   };
 }
 
+function validTrendingMemePayload(uid, overrides = {}) {
+  const ts = nowDate();
+  return {
+    title: 'Distracted Boyfriend Desi Edition',
+    imageUrl: 'https://i.imgflip.com/1ur9b0.jpg',
+    source: 'Desi Reddit',
+    animatedFormat: false,
+    suggestedSfxKey: 'VINE_BOOM',
+    suggestedVinglish: 'KYA SCENE HAI BRO!',
+    syncedByUid: uid,
+    heatScore: 95,
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+function validUserInterestPayload(uid, overrides = {}) {
+  return {
+    userId: uid,
+    selectedTopics: ['DESI_MEMES', 'ROAST_SIGMA', 'VOICED_SFX'],
+    topicWeightsJson: '{"DESI_MEMES":14,"ROAST_SIGMA":9}',
+    categoryWeightsJson: '{"Real Memes":12}',
+    sfxWeightsJson: '{"VINE_BOOM":8}',
+    updatedAt: nowDate(),
+    ...overrides,
+  };
+}
+
 before(async () => {
   testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,
@@ -115,6 +144,10 @@ test('1. Unauthenticated users cannot read or write any collection', async () =>
   await assertFails(unauthDb.collection('support_tickets').doc('tkt_1').get());
   await assertFails(unauthDb.collection('favorites').doc('user_1_stk_moye_1').get());
   await assertFails(unauthDb.collection('favorites').doc('user_1_stk_moye_1').set(validFavoritePayload('user_1')));
+  await assertFails(unauthDb.collection('trending_memes').get());
+  await assertFails(unauthDb.collection('trending_memes').doc('meme_1').set(validTrendingMemePayload('anon')));
+  await assertFails(unauthDb.collection('user_interests').doc('user_1').get());
+  await assertFails(unauthDb.collection('user_interests').doc('user_1').set(validUserInterestPayload('user_1')));
 });
 
 test('2. Verified bootstrap admin can create, list all, toggle live/hide, and delete sticker packs', async () => {
@@ -242,3 +275,64 @@ test('8. Favorites collection enforces per-user isolation, filtered queries, and
   // Owner can delete (unfavorite) their own favorite
   await assertSucceeds(favRef1.delete());
 });
+
+test('9. Trending memes collection supports authenticated worker sync while blocking spoofing, unsafe URLs, and cross-user tampering', async () => {
+  const user1Db = testEnv.authenticatedContext('user_1', { email: 'u1@example.com', email_verified: true }).firestore(DATABASE_ID);
+  const user2Db = testEnv.authenticatedContext('user_2', { email: 'u2@example.com', email_verified: true }).firestore(DATABASE_ID);
+  const adminDb = testEnv.authenticatedContext('admin_uid', { email: ADMIN_EMAIL, email_verified: true }).firestore(DATABASE_ID);
+
+  const memeRef1 = user1Db.collection('trending_memes').doc('meme_reddit_101');
+  await assertSucceeds(memeRef1.set(validTrendingMemePayload('user_1')));
+  await assertSucceeds(user2Db.collection('trending_memes').get());
+  await assertSucceeds(user2Db.collection('trending_memes').doc('meme_reddit_101').get());
+
+  // Syncing worker owner can refresh heatScore & updatedAt
+  await assertSucceeds(memeRef1.update({ heatScore: 99, updatedAt: nowDate() }));
+
+  // Another non-admin user cannot tamper with or delete user_1's synced meme
+  await assertFails(user2Db.collection('trending_memes').doc('meme_reddit_101').update({ heatScore: 10, updatedAt: nowDate() }));
+  await assertFails(user2Db.collection('trending_memes').doc('meme_reddit_101').delete());
+
+  // Spoofed syncedByUid, non-HTTPS URL, future timestamp, ghost field, and immutable createdAt mutation fail
+  await assertFails(user2Db.collection('trending_memes').doc('meme_spoof').set(validTrendingMemePayload('user_1')));
+  await assertFails(user1Db.collection('trending_memes').doc('meme_http').set(validTrendingMemePayload('user_1', { imageUrl: 'http://example.com/meme.jpg' })));
+  await assertFails(user1Db.collection('trending_memes').doc('meme_future').set(validTrendingMemePayload('user_1', { createdAt: new Date(Date.now() + 60_000) })));
+  await assertFails(user1Db.collection('trending_memes').doc('meme_ghost').set(validTrendingMemePayload('user_1', { id: 'meme_ghost' })));
+  await assertFails(memeRef1.update({ createdAt: new Date(1000), updatedAt: nowDate() }));
+
+  // Admin can moderate/update and delete any trending meme
+  await assertSucceeds(adminDb.collection('trending_memes').doc('meme_reddit_101').update({ heatScore: 100, updatedAt: nowDate() }));
+  await assertSucceeds(adminDb.collection('trending_memes').doc('meme_reddit_101').delete());
+});
+
+test('10. User interest profiles enforce strict owner-only access, deny collection listing, and validate schema', async () => {
+  const user1Db = testEnv.authenticatedContext('user_1', { email: 'u1@example.com', email_verified: true }).firestore(DATABASE_ID);
+  const user2Db = testEnv.authenticatedContext('user_2', { email: 'u2@example.com', email_verified: true }).firestore(DATABASE_ID);
+
+  const profileRef1 = user1Db.collection('user_interests').doc('user_1');
+  await assertSucceeds(profileRef1.set(validUserInterestPayload('user_1')));
+  await assertSucceeds(profileRef1.get());
+  await assertSucceeds(profileRef1.update({
+    selectedTopics: ['DESI_MEMES', 'ANIMATED_POP'],
+    topicWeightsJson: '{"DESI_MEMES":22}',
+    updatedAt: nowDate(),
+  }));
+
+  // Collection listing and cross-user reads/writes must fail
+  await assertFails(user1Db.collection('user_interests').get());
+  await assertFails(user2Db.collection('user_interests').doc('user_1').get());
+  await assertFails(user2Db.collection('user_interests').doc('user_1').set(validUserInterestPayload('user_1')));
+  await assertFails(user2Db.collection('user_interests').doc('user_2').set(validUserInterestPayload('user_1')));
+
+  // Ghost fields, oversized topics list, and future timestamps must fail
+  await assertFails(profileRef1.set(validUserInterestPayload('user_1', { extra: 'nope' })));
+  await assertFails(profileRef1.set(validUserInterestPayload('user_1', {
+    selectedTopics: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'],
+  })));
+  await assertFails(profileRef1.set(validUserInterestPayload('user_1', {
+    updatedAt: new Date(Date.now() + 60_000),
+  })));
+
+  await assertSucceeds(profileRef1.delete());
+});
+

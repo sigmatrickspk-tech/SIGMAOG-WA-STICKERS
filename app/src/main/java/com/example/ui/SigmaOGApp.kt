@@ -147,6 +147,8 @@ private fun AuthenticatedSigmaOGApp(
     val publishedPacks by viewModel.publishedPacks.collectAsStateWithLifecycle()
     val filteredPacks by viewModel.filteredPacks.collectAsStateWithLifecycle()
     val filteredStickers by viewModel.filteredStickers.collectAsStateWithLifecycle()
+    val recommendedForYouStickers by viewModel.recommendedForYouStickers.collectAsStateWithLifecycle()
+    val userInterestProfile by viewModel.userInterestProfile.collectAsStateWithLifecycle()
     val recentlyUsedStickers by viewModel.recentlyUsedStickers.collectAsStateWithLifecycle()
     val favoriteStickerIds by viewModel.favoriteStickerIds.collectAsStateWithLifecycle()
     val activeBanners by viewModel.activeBanners.collectAsStateWithLifecycle()
@@ -502,6 +504,8 @@ private fun AuthenticatedSigmaOGApp(
                         AppDestination.DISCOVER -> DiscoverScreen(
                             packs = filteredPacks,
                             filteredStickers = filteredStickers,
+                            recommendedForYouStickers = recommendedForYouStickers,
+                            selectedInterestTopics = userInterestProfile.selectedTopics,
                             recentlyUsedStickers = recentlyUsedStickers,
                             featuredSticker = featuredSticker,
                             favoriteStickerIds = favoriteStickerIds,
@@ -525,6 +529,7 @@ private fun AuthenticatedSigmaOGApp(
                             onSearchChange = viewModel::updateSearchQuery,
                             onSelectFilter = viewModel::selectFilter,
                             onSelectSortOrder = viewModel::selectSortOrder,
+                            onToggleInterestTopic = viewModel::toggleInterestTopic,
                             onOpenPack = { openPackId = it },
                             onAddToWhatsApp = viewModel::addPackToWhatsApp,
                             onDownloadOffline = viewModel::downloadPackOffline,

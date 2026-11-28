@@ -71,3 +71,33 @@ data class CloudFavoriteSticker(
     val category: String = "Memes",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class CloudTrendingMeme(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val imageUrl: String = "",
+    val source: String = "Social Feed",
+    val animatedFormat: Boolean = false,
+    val suggestedSfxKey: String = "VINE_BOOM",
+    val suggestedVinglish: String = "",
+    val syncedByUid: String = "",
+    val heatScore: Int = 90,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudUserInterestProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val selectedTopics: List<String> = emptyList(),
+    val topicWeightsJson: String = "{}",
+    val categoryWeightsJson: String = "{}",
+    val sfxWeightsJson: String = "{}",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+

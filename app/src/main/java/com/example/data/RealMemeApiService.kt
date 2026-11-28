@@ -20,7 +20,8 @@ data class RealInternetMeme(
     val source: String,
     val isAnimatedFormat: Boolean,
     val suggestedSfx: MemeSoundEffect,
-    val suggestedVinglish: String
+    val suggestedVinglish: String,
+    val heatScore: Int = 92
 )
 
 /**
@@ -32,10 +33,11 @@ class RealMemeApiService {
     suspend fun fetchLiveRealMemes(): List<RealInternetMeme> = withContext(Dispatchers.IO) {
         val collected = mutableListOf<RealInternetMeme>()
 
-        // 1. Live Desi & Global Memes feed (meme-api.com public JSON)
+        // 1. Live Desi, Global & Viral Reddit Memes feed (meme-api.com public JSON)
         val endpoints = listOf(
             "https://meme-api.com/gimme/IndianDankMemes/10" to "Desi Reddit",
-            "https://meme-api.com/gimme/memes/10" to "Global Memes"
+            "https://meme-api.com/gimme/memes/10" to "Global Memes",
+            "https://meme-api.com/gimme/dankmemes/8" to "Viral Reddit"
         )
         for ((endpoint, sourceTag) in endpoints) {
             runCatching {
@@ -56,17 +58,21 @@ class RealMemeApiService {
                         lower.endsWith(".gif")
                     if (!isSupportedImage) continue
 
-                    val title = item.optString("title", "Viral Meme").trim().take(48)
+                    val title = item.optString("title", "Viral Meme").trim().ifBlank { "Viral Meme" }.take(48)
+                    val ups = item.optInt("ups", 2500).coerceAtLeast(0)
+                    val computedHeat = (75 + minOf(25, ups / 400)).coerceIn(75, 100)
+                    val urlHex = (safeUrl.hashCode().toLong() and 0xFFFFFFFFL).toString(16)
                     val sfx = pickMemeSoundForIndex(collected.size)
                     collected.add(
                         RealInternetMeme(
-                            id = "live_${collected.size}_${safeUrl.hashCode()}",
+                            id = "reddit_$urlHex",
                             title = title,
                             imageUrl = safeUrl,
                             source = sourceTag,
                             isAnimatedFormat = lower.endsWith(".gif") || lower.endsWith(".webp"),
                             suggestedSfx = sfx,
-                            suggestedVinglish = pickVinglishPunchline(collected.size)
+                            suggestedVinglish = pickVinglishPunchline(collected.size),
+                            heatScore = computedHeat
                         )
                     )
                 }
@@ -86,17 +92,20 @@ class RealMemeApiService {
                     val item = memes.optJSONObject(i) ?: continue
                     val safeUrl = SecurityUtils.validateSafeHttpsUrl(item.optString("url", "")) ?: continue
                     if (safeUrl.isBlank()) continue
-                    val name = item.optString("name", "Classic Meme").trim().take(44)
+                    val name = item.optString("name", "Classic Meme").trim().ifBlank { "Classic Meme" }.take(44)
                     val sfx = pickMemeSoundForIndex(collected.size)
+                    val templateId = item.optString("id", i.toString()).replace(Regex("[^a-zA-Z0-9_-]"), "")
+                    val rankHeat = (98 - i).coerceIn(70, 98)
                     collected.add(
                         RealInternetMeme(
-                            id = "imgflip_${item.optString("id", i.toString())}",
+                            id = "imgflip_${templateId.ifBlank { i.toString() }}",
                             title = name,
                             imageUrl = safeUrl,
                             source = "Viral Classics",
                             isAnimatedFormat = false,
                             suggestedSfx = sfx,
-                            suggestedVinglish = pickVinglishPunchline(collected.size)
+                            suggestedVinglish = pickVinglishPunchline(collected.size),
+                            heatScore = rankHeat
                         )
                     )
                 }

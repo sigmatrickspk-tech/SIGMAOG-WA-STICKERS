@@ -255,7 +255,7 @@
 
     if (host.endsWith(".github.io")) {
       const owner = host.replace(".github.io", "");
-      const repo = pathSegments[0] || "";
+      const repo = pathSegments[0] || (owner + ".github.io");
       if (owner && repo) {
         apkUrl = "https://github.com/" + owner + "/" + repo + "/releases/latest/download/SigmaOG-WA-Stickers.apk";
       }

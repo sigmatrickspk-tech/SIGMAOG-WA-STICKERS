@@ -198,6 +198,64 @@ service cloud.firestore {
         isValidTimestamp(data.createdAt);
     }
 
+    function isValidTrendingMemeFields(data) {
+      return data.keys().hasAll([
+          'title', 'imageUrl', 'source', 'animatedFormat', 'suggestedSfxKey',
+          'suggestedVinglish', 'syncedByUid', 'heatScore', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'imageUrl', 'source', 'animatedFormat', 'suggestedSfxKey',
+          'suggestedVinglish', 'syncedByUid', 'heatScore', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.title, 1, 120) &&
+        data.imageUrl is string &&
+        data.imageUrl.size() >= 10 &&
+        data.imageUrl.size() <= 500 &&
+        data.imageUrl.matches('^https://[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(/.*)?$') &&
+        isValidString(data.source, 1, 40) &&
+        data.animatedFormat is bool &&
+        isValidString(data.suggestedSfxKey, 1, 40) &&
+        isValidString(data.suggestedVinglish, 0, 120) &&
+        isValidString(data.syncedByUid, 1, 128) &&
+        data.heatScore is int && data.heatScore >= 0 && data.heatScore <= 100 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTrendingMemeCreate(data) {
+      return isValidTrendingMemeFields(data) &&
+        data.syncedByUid == request.auth.uid;
+    }
+
+    function isValidTrendingMemeUpdate(newData, oldData) {
+      return isValidTrendingMemeFields(newData) &&
+        newData.syncedByUid == oldData.syncedByUid &&
+        newData.createdAt == oldData.createdAt &&
+        newData.diff(oldData).affectedKeys().hasOnly([
+          'title', 'imageUrl', 'source', 'animatedFormat',
+          'suggestedSfxKey', 'suggestedVinglish', 'heatScore', 'updatedAt'
+        ]);
+    }
+
+    function isValidUserInterestProfile(data, targetUid) {
+      return data.keys().hasAll([
+          'userId', 'selectedTopics', 'topicWeightsJson',
+          'categoryWeightsJson', 'sfxWeightsJson', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'selectedTopics', 'topicWeightsJson',
+          'categoryWeightsJson', 'sfxWeightsJson', 'updatedAt'
+        ]) &&
+        isValidString(data.userId, 1, 128) &&
+        data.userId == request.auth.uid &&
+        data.userId == targetUid &&
+        data.selectedTopics is list && data.selectedTopics.size() <= 10 &&
+        isValidString(data.topicWeightsJson, 0, 4000) &&
+        isValidString(data.categoryWeightsJson, 0, 4000) &&
+        isValidString(data.sfxWeightsJson, 0, 2000) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // ===============================================================
     // COLLECTION RULES
     // ===============================================================
@@ -236,6 +294,24 @@ service cloud.firestore {
     match /admins/{adminUid} {
       allow get: if isSignedIn() && request.auth.uid == adminUid;
       allow list, write: if false;
+    }
+
+    match /trending_memes/{memeId} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(memeId) && isValidTrendingMemeCreate(incoming());
+      allow update: if isSignedIn() && isValidId(memeId) &&
+        (existing().syncedByUid == request.auth.uid || isAdmin()) &&
+        isValidTrendingMemeUpdate(incoming(), existing());
+      allow delete: if isAdmin() || (isSignedIn() && existing().syncedByUid == request.auth.uid);
+    }
+
+    match /user_interests/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isSignedIn() && request.auth.uid == userId && isValidUserInterestProfile(incoming(), userId);
+      allow update: if isSignedIn() && request.auth.uid == userId && isValidUserInterestProfile(incoming(), userId);
+      allow delete: if isSignedIn() && request.auth.uid == userId;
     }
   }
 }

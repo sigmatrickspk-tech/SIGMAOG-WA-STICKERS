@@ -43,10 +43,21 @@ data class AppSettings(
     val totalStickersEdited: Int = 0,
     val totalStickersShared: Int = 0,
     val stickerUsageCounts: Map<String, Int> = emptyMap(),
-    val stickerAudioTrims: Map<String, AudioTrimRange> = emptyMap()
+    val stickerAudioTrims: Map<String, AudioTrimRange> = emptyMap(),
+    val selectedInterestTopics: Set<String> = emptySet(),
+    val interestTopicWeights: Map<String, Int> = emptyMap(),
+    val interestCategoryWeights: Map<String, Int> = emptyMap(),
+    val interestSfxWeights: Map<String, Int> = emptyMap()
 ) {
     val isCustomAdminPinSet: Boolean
         get() = adminPasscodeSalt.isNotBlank() && adminPasscodeHash.isNotBlank()
+
+    fun toInterestProfile(): UserInterestProfile = UserInterestProfile(
+        selectedTopics = selectedInterestTopics,
+        topicWeights = interestTopicWeights,
+        categoryWeights = interestCategoryWeights,
+        sfxWeights = interestSfxWeights
+    )
 }
 
 class PreferencesManager(private val context: Context) {
@@ -69,6 +80,10 @@ class PreferencesManager(private val context: Context) {
         val TOTAL_STICKERS_SHARED = intPreferencesKey("total_stickers_shared")
         val STICKER_USAGE_COUNTS_JSON = stringPreferencesKey("sticker_usage_counts_json")
         val STICKER_AUDIO_TRIMS_JSON = stringPreferencesKey("sticker_audio_trims_json")
+        val SELECTED_INTEREST_TOPICS = stringPreferencesKey("selected_interest_topics")
+        val INTEREST_TOPIC_WEIGHTS_JSON = stringPreferencesKey("interest_topic_weights_json")
+        val INTEREST_CATEGORY_WEIGHTS_JSON = stringPreferencesKey("interest_category_weights_json")
+        val INTEREST_SFX_WEIGHTS_JSON = stringPreferencesKey("interest_sfx_weights_json")
     }
 
     val settingsFlow: Flow<AppSettings> = context.sigmaDataStore.data.map { prefs ->
@@ -86,6 +101,14 @@ class PreferencesManager(private val context: Context) {
             .toSet()
         val usageCounts = parseUsageCountsJson(prefs[Keys.STICKER_USAGE_COUNTS_JSON].orEmpty())
         val audioTrims = parseAudioTrimsJson(prefs[Keys.STICKER_AUDIO_TRIMS_JSON].orEmpty())
+        val selectedTopics = prefs[Keys.SELECTED_INTEREST_TOPICS].orEmpty()
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+        val topicWeights = parseUsageCountsJson(prefs[Keys.INTEREST_TOPIC_WEIGHTS_JSON].orEmpty())
+        val categoryWeights = parseUsageCountsJson(prefs[Keys.INTEREST_CATEGORY_WEIGHTS_JSON].orEmpty())
+        val sfxWeights = parseUsageCountsJson(prefs[Keys.INTEREST_SFX_WEIGHTS_JSON].orEmpty())
 
         AppSettings(
             autoTrendSyncEnabled = prefs[Keys.AUTO_TREND_SYNC] ?: true,
@@ -97,14 +120,18 @@ class PreferencesManager(private val context: Context) {
             recentlyUsedStickerIds = recentList,
             activeLocalUserEmail = prefs[Keys.ACTIVE_LOCAL_EMAIL] ?: "",
             localFavoriteStickerIds = localFavSet,
-            preferredSortOrder = prefs[Keys.PREFERRED_SORT_ORDER] ?: "MOST_POPULAR",
+            preferredSortOrder = prefs[Keys.PREFERRED_SORT_ORDER] ?: "FOR_YOU",
             totalAppSessions = prefs[Keys.TOTAL_APP_SESSIONS] ?: 0,
             lastSessionTimestampMillis = prefs[Keys.LAST_SESSION_TIMESTAMP] ?: 0L,
             totalStickerPreviews = prefs[Keys.TOTAL_STICKER_PREVIEWS] ?: 0,
             totalStickersEdited = prefs[Keys.TOTAL_STICKERS_EDITED] ?: 0,
             totalStickersShared = prefs[Keys.TOTAL_STICKERS_SHARED] ?: 0,
             stickerUsageCounts = usageCounts,
-            stickerAudioTrims = audioTrims
+            stickerAudioTrims = audioTrims,
+            selectedInterestTopics = selectedTopics,
+            interestTopicWeights = topicWeights,
+            interestCategoryWeights = categoryWeights,
+            interestSfxWeights = sfxWeights
         )
     }
 
@@ -237,6 +264,93 @@ class PreferencesManager(private val context: Context) {
             prefs[Keys.LOCAL_FAVORITE_STICKERS] = existing.joinToString(",")
         }
         return nowFavorited
+    }
+
+    // --- Personalized Interest Profile Persistence ---
+
+    suspend fun toggleInterestTopic(topicKey: String): UserInterestProfile {
+        val cleanKey = topicKey.trim()
+        var updatedProfile = UserInterestProfile()
+        context.sigmaDataStore.edit { prefs ->
+            val current = prefs[Keys.SELECTED_INTEREST_TOPICS]
+                .orEmpty()
+                .split(",")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .toMutableSet()
+            if (cleanKey in current) {
+                current.remove(cleanKey)
+            } else if (cleanKey.isNotBlank()) {
+                current.add(cleanKey)
+            }
+            prefs[Keys.SELECTED_INTEREST_TOPICS] = current.joinToString(",")
+            updatedProfile = UserInterestProfile(
+                selectedTopics = current,
+                topicWeights = parseUsageCountsJson(prefs[Keys.INTEREST_TOPIC_WEIGHTS_JSON].orEmpty()),
+                categoryWeights = parseUsageCountsJson(prefs[Keys.INTEREST_CATEGORY_WEIGHTS_JSON].orEmpty()),
+                sfxWeights = parseUsageCountsJson(prefs[Keys.INTEREST_SFX_WEIGHTS_JSON].orEmpty())
+            )
+        }
+        return updatedProfile
+    }
+
+    suspend fun recordInterestSignal(
+        topics: Set<UserInterestTopic>,
+        category: String = "",
+        soundEffectKey: String = "",
+        weightDelta: Int
+    ): UserInterestProfile {
+        if (weightDelta <= 0) {
+            return settingsFlow.first().toInterestProfile()
+        }
+        var updatedProfile = UserInterestProfile()
+        context.sigmaDataStore.edit { prefs ->
+            val topicRoot = runCatching {
+                val raw = prefs[Keys.INTEREST_TOPIC_WEIGHTS_JSON].orEmpty()
+                if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            }.getOrDefault(JSONObject())
+            topics.forEach { topic ->
+                val next = (topicRoot.optInt(topic.name, 0) + weightDelta).coerceAtMost(10_000)
+                topicRoot.put(topic.name, next)
+            }
+            prefs[Keys.INTEREST_TOPIC_WEIGHTS_JSON] = topicRoot.toString()
+
+            val normCat = category.trim().lowercase()
+            val catRoot = runCatching {
+                val raw = prefs[Keys.INTEREST_CATEGORY_WEIGHTS_JSON].orEmpty()
+                if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            }.getOrDefault(JSONObject())
+            if (normCat.isNotBlank()) {
+                val next = (catRoot.optInt(normCat, 0) + weightDelta).coerceAtMost(10_000)
+                catRoot.put(normCat, next)
+                prefs[Keys.INTEREST_CATEGORY_WEIGHTS_JSON] = catRoot.toString()
+            }
+
+            val normSfx = soundEffectKey.trim()
+            val sfxRoot = runCatching {
+                val raw = prefs[Keys.INTEREST_SFX_WEIGHTS_JSON].orEmpty()
+                if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            }.getOrDefault(JSONObject())
+            if (normSfx.isNotBlank()) {
+                val next = (sfxRoot.optInt(normSfx, 0) + weightDelta).coerceAtMost(10_000)
+                sfxRoot.put(normSfx, next)
+                prefs[Keys.INTEREST_SFX_WEIGHTS_JSON] = sfxRoot.toString()
+            }
+
+            val selectedTopics = prefs[Keys.SELECTED_INTEREST_TOPICS].orEmpty()
+                .split(",")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .toSet()
+
+            updatedProfile = UserInterestProfile(
+                selectedTopics = selectedTopics,
+                topicWeights = parseUsageCountsJson(topicRoot.toString()),
+                categoryWeights = parseUsageCountsJson(catRoot.toString()),
+                sfxWeights = parseUsageCountsJson(sfxRoot.toString())
+            )
+        }
+        return updatedProfile
     }
 
     // --- Local Salted PBKDF2 Email & Password Account Store ---
