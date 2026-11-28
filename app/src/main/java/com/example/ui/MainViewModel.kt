@@ -13,6 +13,7 @@ import com.example.audio.VoiceStickerManager
 import com.example.data.AdBannerEntity
 import com.example.data.AppSettings
 import com.example.data.AudioTrimRange
+import com.example.data.EdgeAutoCropper
 import com.example.data.EditorTextPosition
 import com.example.data.InterestRecommendationEngine
 import com.example.data.InterestSignalType
@@ -26,14 +27,17 @@ import com.example.data.StickerAiStyle
 import com.example.data.StickerAnimationStyle
 import com.example.data.StickerCutoutShape
 import com.example.data.StickerEntity
+import com.example.data.StickerPackFolder
 import com.example.data.StickerRepository
 import com.example.data.SupportTicketEntity
 import com.example.data.UserInterestProfile
 import com.example.data.UserInterestTopic
 import com.example.firebase.CloudAdBanner
+import com.example.firebase.CloudStickerFolder
 import com.example.firebase.CloudTrendingMeme
 import com.example.firebase.CloudUserInterestProfile
 import com.example.firebase.FirestoreAdminRepository
+import java.util.UUID
 import com.example.security.SecurityUtils
 import com.example.whatsapp.WhatsAppExportResult
 import com.example.whatsapp.WhatsAppExporter
@@ -411,6 +415,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _pickedPhotoBitmap = MutableStateFlow<Bitmap?>(null)
     val pickedPhotoBitmap: StateFlow<Bitmap?> = _pickedPhotoBitmap.asStateFlow()
 
+    private val _originalPickedPhotoBitmap = MutableStateFlow<Bitmap?>(null)
+    private val _originalAiBitmap = MutableStateFlow<Bitmap?>(null)
+
+    private val _isAutoCropping = MutableStateFlow(false)
+    val isAutoCropping: StateFlow<Boolean> = _isAutoCropping.asStateFlow()
+
+    private val _isPhotoAutoCropped = MutableStateFlow(false)
+    val isPhotoAutoCropped: StateFlow<Boolean> = _isPhotoAutoCropped.asStateFlow()
+
+    private val _isAiAutoCropped = MutableStateFlow(false)
+    val isAiAutoCropped: StateFlow<Boolean> = _isAiAutoCropped.asStateFlow()
+
+    private val _edgeCropSensitivity = MutableStateFlow(0.50f)
+    val edgeCropSensitivity: StateFlow<Float> = _edgeCropSensitivity.asStateFlow()
+
+    private val _lastAutoCropInfo = MutableStateFlow<String?>(null)
+    val lastAutoCropInfo: StateFlow<String?> = _lastAutoCropInfo.asStateFlow()
+
+    private val _cloudStickerFolders = MutableStateFlow<List<CloudStickerFolder>>(emptyList())
+    private val _deletedFolderIds = MutableStateFlow<Set<String>>(emptySet())
+
+    val stickerFolders: StateFlow<List<StickerPackFolder>> = combine(
+        settings,
+        _cloudStickerFolders,
+        _deletedFolderIds
+    ) { appSettings, cloudFolders, deletedIds ->
+        val merged = LinkedHashMap<String, StickerPackFolder>()
+        cloudFolders.forEach { cf ->
+            if (cf.id.isNotBlank() && cf.id !in deletedIds) {
+                merged[cf.id] = StickerPackFolder(
+                    id = cf.id,
+                    name = cf.name.ifBlank { "My Folder" },
+                    colorHex = cf.colorHex.ifBlank { "#25D366" },
+                    packIds = cf.packIds.distinct(),
+                    updatedAtMillis = (cf.updatedAt?.seconds ?: 0L) * 1000L
+                )
+            }
+        }
+        appSettings.localStickerFolders.forEach { lf ->
+            if (lf.id !in deletedIds) {
+                val existing = merged[lf.id]
+                if (existing == null || lf.updatedAtMillis >= existing.updatedAtMillis) {
+                    merged[lf.id] = lf
+                }
+            }
+        }
+        merged.values.sortedByDescending { it.updatedAtMillis }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
@@ -418,6 +471,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var cloudFavoritesJob: Job? = null
     private var cloudTrendingMemesJob: Job? = null
     private var cloudInterestProfileJob: Job? = null
+    private var cloudFoldersJob: Job? = null
     private var searchInterestSignalJob: Job? = null
     private var lastObservedUid: String? = null
 
@@ -455,6 +509,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         observeCloudFavorites()
         observeCloudTrendingMemes()
         observeCloudInterestProfile()
+        observeCloudStickerFolders()
+    }
+
+    private fun observeCloudStickerFolders() {
+        cloudFoldersJob?.cancel()
+        cloudFoldersJob = viewModelScope.launch {
+            cloudRepo.observeStickerFolders()
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError != null) {
+                        Log.w(TAG, "Cloud sticker folders listener warning: ${fsError.code}")
+                    } else if (error is CancellationException) {
+                        throw error
+                    }
+                }
+                .collect { folders ->
+                    _cloudStickerFolders.value = folders
+                }
+        }
     }
 
     private fun observeCloudInterestProfile() {
@@ -1042,6 +1117,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _aiImageState.value = AiImageGenUiState.Loading("Synthesizing ${style.label} sticker (30–60s)...")
             try {
                 val bitmap = aiService.generateStickerImage(cleanPrompt, style)
+                _originalAiBitmap.value = bitmap
+                _isAiAutoCropped.value = false
+                _lastAutoCropInfo.value = null
                 _aiImageState.value = AiImageGenUiState.Success(bitmap, cleanPrompt)
             } catch (e: TimeoutCancellationException) {
                 _aiImageState.value = AiImageGenUiState.Error("Sticker generation timed out after 60 seconds. Please retry.")
@@ -1066,7 +1144,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _aiImageState.value = AiImageGenUiState.Loading("Remixing your photo into ${style.label} sticker...")
             try {
                 val remixed = aiService.remixPhotoAsSticker(source, style, instruction)
+                _originalPickedPhotoBitmap.value = remixed
                 _pickedPhotoBitmap.value = remixed
+                _originalAiBitmap.value = remixed
+                _isPhotoAutoCropped.value = false
+                _isAiAutoCropped.value = false
+                _lastAutoCropInfo.value = null
                 _aiImageState.value = AiImageGenUiState.Success(remixed, instruction.ifBlank { style.label })
                 _snackbarMessage.value = "AI sticker remix ready! Add Vinglish text & save to pack."
             } catch (e: TimeoutCancellationException) {
@@ -1108,11 +1191,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 repository.renderer.decodeUriToBitmap(uri)
             }
             if (bitmap != null) {
+                _originalPickedPhotoBitmap.value = bitmap
                 _pickedPhotoBitmap.value = bitmap
+                _isPhotoAutoCropped.value = false
+                _lastAutoCropInfo.value = null
             } else {
                 _snackbarMessage.value = "Could not load selected image."
             }
         }
+    }
+
+    fun updateEdgeCropSensitivity(value: Float) {
+        _edgeCropSensitivity.value = value.coerceIn(0.15f, 0.88f)
+    }
+
+    fun autoCropActiveStudioBitmap(isAiTab: Boolean, sensitivity: Float = _edgeCropSensitivity.value) {
+        if (_isAutoCropping.value) return
+        val baseBitmap = if (isAiTab) {
+            _originalAiBitmap.value ?: (_aiImageState.value as? AiImageGenUiState.Success)?.bitmap
+        } else {
+            _originalPickedPhotoBitmap.value ?: _pickedPhotoBitmap.value
+        }
+        if (baseBitmap == null) {
+            _snackbarMessage.value = if (isAiTab) "Generate an AI sticker first to auto-crop!" else "Pick a photo first to remove its background!"
+            return
+        }
+        val clampedSensitivity = sensitivity.coerceIn(0.15f, 0.88f)
+        _edgeCropSensitivity.value = clampedSensitivity
+
+        viewModelScope.launch {
+            _isAutoCropping.value = true
+            try {
+                if (isAiTab && _originalAiBitmap.value == null) {
+                    _originalAiBitmap.value = baseBitmap
+                } else if (!isAiTab && _originalPickedPhotoBitmap.value == null) {
+                    _originalPickedPhotoBitmap.value = baseBitmap
+                }
+                val result = withContext(Dispatchers.Default) {
+                    EdgeAutoCropper.autoCropRemoveBackground(baseBitmap, clampedSensitivity)
+                }
+                if (isAiTab) {
+                    val promptUsed = (_aiImageState.value as? AiImageGenUiState.Success)?.promptUsed ?: "AI Sticker"
+                    _aiImageState.value = AiImageGenUiState.Success(result.bitmap, promptUsed)
+                    _isAiAutoCropped.value = true
+                } else {
+                    _pickedPhotoBitmap.value = result.bitmap
+                    _isPhotoAutoCropped.value = true
+                }
+                val modeNote = if (result.usedSalientFallback) "Salient Subject Focus" else "Sobel Edge Cutout"
+                _lastAutoCropInfo.value = "$modeNote • ${result.removedBackgroundPercent}% background removed"
+                _snackbarMessage.value = "Auto-cropped subject & removed ${result.removedBackgroundPercent}% background!"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Edge auto-crop failed", e)
+                _snackbarMessage.value = "Auto-crop failed: ${e.localizedMessage ?: "Try another sensitivity"}"
+            } finally {
+                _isAutoCropping.value = false
+            }
+        }
+    }
+
+    fun restoreOriginalStudioBitmap(isAiTab: Boolean) {
+        if (isAiTab) {
+            val orig = _originalAiBitmap.value ?: return
+            val promptUsed = (_aiImageState.value as? AiImageGenUiState.Success)?.promptUsed ?: "AI Sticker"
+            _aiImageState.value = AiImageGenUiState.Success(orig, promptUsed)
+            _isAiAutoCropped.value = false
+        } else {
+            val orig = _originalPickedPhotoBitmap.value ?: return
+            _pickedPhotoBitmap.value = orig
+            _isPhotoAutoCropped.value = false
+        }
+        _lastAutoCropInfo.value = null
+        _snackbarMessage.value = "Restored original image."
     }
 
     fun saveStudioSticker(
@@ -1179,8 +1331,106 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deletePack(packId: String) {
         viewModelScope.launch {
             repository.deletePack(packId)
+            val affectedFolders = preferences.removePackFromAllLocalFolders(packId)
+            if (FirebaseAuth.getInstance().currentUser != null) {
+                affectedFolders.forEach { folder ->
+                    cloudRepo.upsertStickerFolder(folder)
+                        .onFailure { Log.w(TAG, "Folder pack cleanup sync skipped: ${it.message}") }
+                }
+            }
             refreshOfflineStorageSize()
             _snackbarMessage.value = "Sticker pack removed."
+        }
+    }
+
+    // --- Custom User-Defined Sticker Pack Folders ---
+
+    fun createStickerFolder(name: String, colorHex: String, initialPackId: String? = null) {
+        val cleanName = name.trim().take(40)
+        if (cleanName.isBlank()) {
+            _snackbarMessage.value = "Enter a folder name first."
+            return
+        }
+        val cleanHex = if (Regex("^#[0-9A-Fa-f]{6}$").matches(colorHex)) colorHex else "#25D366"
+        val folderId = "fld_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+        val initialPacks = if (!initialPackId.isNullOrBlank()) listOf(initialPackId) else emptyList()
+        val folder = StickerPackFolder(
+            id = folderId,
+            name = cleanName,
+            colorHex = cleanHex,
+            packIds = initialPacks,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        viewModelScope.launch {
+            preferences.upsertLocalStickerFolder(folder)
+            if (FirebaseAuth.getInstance().currentUser != null) {
+                cloudRepo.upsertStickerFolder(folder)
+                    .onFailure { Log.w(TAG, "Cloud folder create sync skipped: ${it.message}") }
+            }
+            _snackbarMessage.value = if (initialPacks.isNotEmpty()) {
+                "Created folder '$cleanName' and added pack!"
+            } else {
+                "Created folder '$cleanName'!"
+            }
+        }
+    }
+
+    fun updateStickerFolder(folderId: String, newName: String, newColorHex: String) {
+        val existing = stickerFolders.value.firstOrNull { it.id == folderId } ?: return
+        val cleanName = newName.trim().take(40)
+        if (cleanName.isBlank()) return
+        val cleanHex = if (Regex("^#[0-9A-Fa-f]{6}$").matches(newColorHex)) newColorHex else existing.colorHex
+        val updated = existing.copy(
+            name = cleanName,
+            colorHex = cleanHex,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        viewModelScope.launch {
+            preferences.upsertLocalStickerFolder(updated)
+            if (FirebaseAuth.getInstance().currentUser != null) {
+                cloudRepo.upsertStickerFolder(updated)
+                    .onFailure { Log.w(TAG, "Cloud folder update sync skipped: ${it.message}") }
+            }
+            _snackbarMessage.value = "Updated folder '$cleanName'."
+        }
+    }
+
+    fun deleteStickerFolder(folderId: String) {
+        val existing = stickerFolders.value.firstOrNull { it.id == folderId }
+        _deletedFolderIds.value = _deletedFolderIds.value + folderId
+        viewModelScope.launch {
+            preferences.deleteLocalStickerFolder(folderId)
+            if (FirebaseAuth.getInstance().currentUser != null) {
+                cloudRepo.deleteStickerFolder(folderId)
+                    .onFailure { Log.w(TAG, "Cloud folder delete sync skipped: ${it.message}") }
+            }
+            _snackbarMessage.value = "Deleted folder '${existing?.name ?: "Folder"}'."
+        }
+    }
+
+    fun togglePackInFolder(folderId: String, packId: String) {
+        val existing = stickerFolders.value.firstOrNull { it.id == folderId } ?: return
+        val isCurrentlyIn = packId in existing.packIds
+        val updatedPackIds = if (isCurrentlyIn) {
+            existing.packIds.filterNot { it == packId }
+        } else {
+            (existing.packIds + packId).distinct().take(50)
+        }
+        val updated = existing.copy(
+            packIds = updatedPackIds,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        viewModelScope.launch {
+            preferences.upsertLocalStickerFolder(updated)
+            if (FirebaseAuth.getInstance().currentUser != null) {
+                cloudRepo.upsertStickerFolder(updated)
+                    .onFailure { Log.w(TAG, "Cloud folder pack toggle sync skipped: ${it.message}") }
+            }
+            _snackbarMessage.value = if (isCurrentlyIn) {
+                "Removed pack from '${existing.name}'."
+            } else {
+                "Added pack to '${existing.name}'!"
+            }
         }
     }
 
@@ -1284,6 +1534,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         cloudFavoritesJob?.cancel()
         cloudTrendingMemesJob?.cancel()
         cloudInterestProfileJob?.cancel()
+        cloudFoldersJob?.cancel()
         searchInterestSignalJob?.cancel()
         voiceManager.release()
     }

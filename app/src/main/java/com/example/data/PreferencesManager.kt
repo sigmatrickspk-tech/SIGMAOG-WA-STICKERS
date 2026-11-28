@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
 import org.json.JSONObject
 
 private val Context.sigmaDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -47,7 +48,8 @@ data class AppSettings(
     val selectedInterestTopics: Set<String> = emptySet(),
     val interestTopicWeights: Map<String, Int> = emptyMap(),
     val interestCategoryWeights: Map<String, Int> = emptyMap(),
-    val interestSfxWeights: Map<String, Int> = emptyMap()
+    val interestSfxWeights: Map<String, Int> = emptyMap(),
+    val localStickerFolders: List<StickerPackFolder> = emptyList()
 ) {
     val isCustomAdminPinSet: Boolean
         get() = adminPasscodeSalt.isNotBlank() && adminPasscodeHash.isNotBlank()
@@ -84,6 +86,7 @@ class PreferencesManager(private val context: Context) {
         val INTEREST_TOPIC_WEIGHTS_JSON = stringPreferencesKey("interest_topic_weights_json")
         val INTEREST_CATEGORY_WEIGHTS_JSON = stringPreferencesKey("interest_category_weights_json")
         val INTEREST_SFX_WEIGHTS_JSON = stringPreferencesKey("interest_sfx_weights_json")
+        val STICKER_FOLDERS_JSON = stringPreferencesKey("sticker_folders_json")
     }
 
     val settingsFlow: Flow<AppSettings> = context.sigmaDataStore.data.map { prefs ->
@@ -109,6 +112,7 @@ class PreferencesManager(private val context: Context) {
         val topicWeights = parseUsageCountsJson(prefs[Keys.INTEREST_TOPIC_WEIGHTS_JSON].orEmpty())
         val categoryWeights = parseUsageCountsJson(prefs[Keys.INTEREST_CATEGORY_WEIGHTS_JSON].orEmpty())
         val sfxWeights = parseUsageCountsJson(prefs[Keys.INTEREST_SFX_WEIGHTS_JSON].orEmpty())
+        val localFolders = parseFoldersJson(prefs[Keys.STICKER_FOLDERS_JSON].orEmpty())
 
         AppSettings(
             autoTrendSyncEnabled = prefs[Keys.AUTO_TREND_SYNC] ?: true,
@@ -131,7 +135,8 @@ class PreferencesManager(private val context: Context) {
             selectedInterestTopics = selectedTopics,
             interestTopicWeights = topicWeights,
             interestCategoryWeights = categoryWeights,
-            interestSfxWeights = sfxWeights
+            interestSfxWeights = sfxWeights,
+            localStickerFolders = localFolders
         )
     }
 
@@ -399,6 +404,99 @@ class PreferencesManager(private val context: Context) {
         context.sigmaDataStore.edit { prefs ->
             prefs.remove(Keys.ACTIVE_LOCAL_EMAIL)
         }
+    }
+
+    // --- Local Custom Sticker Pack Folders Persistence ---
+
+    suspend fun upsertLocalStickerFolder(folder: StickerPackFolder) {
+        context.sigmaDataStore.edit { prefs ->
+            val current = parseFoldersJson(prefs[Keys.STICKER_FOLDERS_JSON].orEmpty()).toMutableList()
+            val idx = current.indexOfFirst { it.id == folder.id }
+            if (idx >= 0) {
+                current[idx] = folder
+            } else {
+                current.add(0, folder)
+            }
+            prefs[Keys.STICKER_FOLDERS_JSON] = encodeFoldersJson(current)
+        }
+    }
+
+    suspend fun deleteLocalStickerFolder(folderId: String) {
+        context.sigmaDataStore.edit { prefs ->
+            val current = parseFoldersJson(prefs[Keys.STICKER_FOLDERS_JSON].orEmpty())
+                .filterNot { it.id == folderId }
+            prefs[Keys.STICKER_FOLDERS_JSON] = encodeFoldersJson(current)
+        }
+    }
+
+    suspend fun removePackFromAllLocalFolders(packId: String): List<StickerPackFolder> {
+        val affected = mutableListOf<StickerPackFolder>()
+        context.sigmaDataStore.edit { prefs ->
+            val current = parseFoldersJson(prefs[Keys.STICKER_FOLDERS_JSON].orEmpty())
+            val updated = current.map { folder ->
+                if (packId in folder.packIds) {
+                    val changed = folder.copy(
+                        packIds = folder.packIds.filterNot { it == packId },
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                    affected.add(changed)
+                    changed
+                } else {
+                    folder
+                }
+            }
+            prefs[Keys.STICKER_FOLDERS_JSON] = encodeFoldersJson(updated)
+        }
+        return affected
+    }
+
+    private fun parseFoldersJson(raw: String): List<StickerPackFolder> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val list = ArrayList<StickerPackFolder>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "").trim()
+                val name = obj.optString("name", "").trim()
+                if (id.isBlank() || name.isBlank()) continue
+                val colorHex = obj.optString("colorHex", "#25D366").ifBlank { "#25D366" }
+                val updatedAt = obj.optLong("updatedAt", 0L)
+                val packsArr = obj.optJSONArray("packIds")
+                val packIds = ArrayList<String>()
+                if (packsArr != null) {
+                    for (j in 0 until packsArr.length()) {
+                        val pid = packsArr.optString(j, "").trim()
+                        if (pid.isNotBlank() && pid !in packIds) packIds.add(pid)
+                    }
+                }
+                list.add(
+                    StickerPackFolder(
+                        id = id,
+                        name = name,
+                        colorHex = colorHex,
+                        packIds = packIds.take(50),
+                        updatedAtMillis = updatedAt
+                    )
+                )
+            }
+            list.sortedByDescending { it.updatedAtMillis }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeFoldersJson(folders: List<StickerPackFolder>): String {
+        val arr = JSONArray()
+        folders.take(40).forEach { folder ->
+            val obj = JSONObject().apply {
+                put("id", folder.id)
+                put("name", folder.name.take(40))
+                put("colorHex", folder.colorHex)
+                put("updatedAt", folder.updatedAtMillis)
+                put("packIds", JSONArray(folder.packIds.distinct().take(50)))
+            }
+            arr.put(obj)
+        }
+        return arr.toString()
     }
 
     private fun parseUsageCountsJson(raw: String): Map<String, Int> {

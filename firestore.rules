@@ -256,6 +256,35 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidStickerFolderFields(data) {
+      return data.keys().hasAll([
+          'userId', 'name', 'colorHex', 'packIds', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'name', 'colorHex', 'packIds', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.userId, 1, 128) &&
+        isValidString(data.name, 1, 40) &&
+        isValidHexColor(data.colorHex) &&
+        data.packIds is list && data.packIds.size() <= 50 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStickerFolderCreate(data) {
+      return isValidStickerFolderFields(data) &&
+        data.userId == request.auth.uid;
+    }
+
+    function isValidStickerFolderUpdate(newData, oldData) {
+      return isValidStickerFolderFields(newData) &&
+        newData.userId == oldData.userId &&
+        newData.createdAt == oldData.createdAt &&
+        newData.diff(oldData).affectedKeys().hasOnly([
+          'name', 'colorHex', 'packIds', 'updatedAt'
+        ]);
+    }
+
     // ===============================================================
     // COLLECTION RULES
     // ===============================================================
@@ -312,6 +341,16 @@ service cloud.firestore {
       allow create: if isSignedIn() && request.auth.uid == userId && isValidUserInterestProfile(incoming(), userId);
       allow update: if isSignedIn() && request.auth.uid == userId && isValidUserInterestProfile(incoming(), userId);
       allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    match /sticker_folders/{folderId} {
+      allow get: if isSignedIn() && isValidId(folderId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(folderId) && isValidStickerFolderCreate(incoming());
+      allow update: if isSignedIn() && isValidId(folderId) &&
+        existing().userId == request.auth.uid &&
+        isValidStickerFolderUpdate(incoming(), existing());
+      allow delete: if isSignedIn() && isValidId(folderId) && existing().userId == request.auth.uid;
     }
   }
 }

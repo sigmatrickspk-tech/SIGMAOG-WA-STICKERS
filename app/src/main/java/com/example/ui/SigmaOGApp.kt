@@ -167,6 +167,12 @@ private fun AuthenticatedSigmaOGApp(
     val vinglishIdeasState by viewModel.vinglishIdeasState.collectAsStateWithLifecycle()
     val trendScanState by viewModel.trendScanState.collectAsStateWithLifecycle()
     val pickedPhotoBitmap by viewModel.pickedPhotoBitmap.collectAsStateWithLifecycle()
+    val isAutoCropping by viewModel.isAutoCropping.collectAsStateWithLifecycle()
+    val isPhotoAutoCropped by viewModel.isPhotoAutoCropped.collectAsStateWithLifecycle()
+    val isAiAutoCropped by viewModel.isAiAutoCropped.collectAsStateWithLifecycle()
+    val edgeCropSensitivity by viewModel.edgeCropSensitivity.collectAsStateWithLifecycle()
+    val lastAutoCropInfo by viewModel.lastAutoCropInfo.collectAsStateWithLifecycle()
+    val stickerFolders by viewModel.stickerFolders.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
     val playingStickerId by viewModel.voiceManager.playingStickerId.collectAsStateWithLifecycle()
@@ -547,12 +553,20 @@ private fun AuthenticatedSigmaOGApp(
                             aiImageState = aiImageState,
                             vinglishIdeasState = vinglishIdeasState,
                             pickedPhotoBitmap = pickedPhotoBitmap,
+                            isAutoCropping = isAutoCropping,
+                            isPhotoAutoCropped = isPhotoAutoCropped,
+                            isAiAutoCropped = isAiAutoCropped,
+                            edgeCropSensitivity = edgeCropSensitivity,
+                            lastAutoCropInfo = lastAutoCropInfo,
                             isRecordingVoice = isRecordingVoice,
                             recordedVoicePath = recordedVoicePath,
                             onGenerateAiSticker = viewModel::generateAiSticker,
                             onRemixPhotoWithAi = viewModel::remixPickedPhotoWithAi,
                             onGenerateVinglishIdeas = viewModel::generateVinglishCaptionIdeas,
                             onPhotoPicked = viewModel::loadPickedPhoto,
+                            onAutoCropBackground = viewModel::autoCropActiveStudioBitmap,
+                            onRestoreOriginalBitmap = viewModel::restoreOriginalStudioBitmap,
+                            onEdgeSensitivityChange = viewModel::updateEdgeCropSensitivity,
                             onImportRealAudio = viewModel::importCustomAudioClip,
                             onStartVoiceRecord = { viewModel.voiceManager.startRecording() },
                             onStopVoiceRecord = { viewModel.voiceManager.stopRecording() },
@@ -606,6 +620,7 @@ private fun AuthenticatedSigmaOGApp(
 
                         AppDestination.LIBRARY -> LibraryScreen(
                             allPacks = publishedPacks,
+                            stickerFolders = stickerFolders,
                             settings = settings,
                             offlineBytes = offlineBytes,
                             downloadProgressMap = downloadProgressMap,
@@ -621,6 +636,10 @@ private fun AuthenticatedSigmaOGApp(
                             onToggleFavorite = viewModel::toggleFavoriteSticker,
                             onCreatePack = viewModel::createNewCustomPack,
                             onDeletePack = viewModel::deletePack,
+                            onCreateFolder = viewModel::createStickerFolder,
+                            onUpdateFolder = viewModel::updateStickerFolder,
+                            onDeleteFolder = viewModel::deleteStickerFolder,
+                            onTogglePackInFolder = viewModel::togglePackInFolder,
                             onGoToStudio = { currentDestination = AppDestination.STUDIO }
                         )
                     }

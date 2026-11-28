@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,8 +35,11 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
@@ -53,6 +57,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -65,6 +71,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -73,6 +81,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.core.content.ContextCompat
 import com.example.audio.MemeSoundEffect
 import com.example.data.PackWithStickers
@@ -111,12 +120,20 @@ fun AiStudioScreen(
     aiImageState: AiImageGenUiState,
     vinglishIdeasState: VinglishIdeasUiState,
     pickedPhotoBitmap: Bitmap?,
+    isAutoCropping: Boolean,
+    isPhotoAutoCropped: Boolean,
+    isAiAutoCropped: Boolean,
+    edgeCropSensitivity: Float,
+    lastAutoCropInfo: String?,
     isRecordingVoice: Boolean,
     recordedVoicePath: String?,
     onGenerateAiSticker: (String, StickerAiStyle) -> Unit,
     onRemixPhotoWithAi: (StickerAiStyle, String) -> Unit,
     onGenerateVinglishIdeas: (String) -> Unit,
     onPhotoPicked: (android.net.Uri) -> Unit,
+    onAutoCropBackground: (isAiTab: Boolean, sensitivity: Float) -> Unit,
+    onRestoreOriginalBitmap: (isAiTab: Boolean) -> Unit,
+    onEdgeSensitivityChange: (Float) -> Unit,
     onImportRealAudio: (android.net.Uri) -> Unit,
     onStartVoiceRecord: () -> Unit,
     onStopVoiceRecord: () -> Unit,
@@ -184,11 +201,13 @@ fun AiStudioScreen(
         }
     }
 
-    val activeBitmap: Bitmap? = if (selectedTab == 0) {
+    val isAiTab = selectedTab == 0
+    val activeBitmap: Bitmap? = if (isAiTab) {
         (aiImageState as? AiImageGenUiState.Success)?.bitmap
     } else {
         pickedPhotoBitmap
     }
+    val isActiveAutoCropped = if (isAiTab) isAiAutoCropped else isPhotoAutoCropped
 
     val customPacks = remember(allPacks) { allPacks.filter { it.pack.isUserCreated } }
 
@@ -515,7 +534,6 @@ fun AiStudioScreen(
                                     .size(220.dp)
                                     .clip(clipShape)
                                     .border(5.dp, borderColor, clipShape)
-                                    .background(ElevatedCarbon)
                                     .clickable {
                                         onPreviewVoice(
                                             voiceScript,
@@ -526,12 +544,39 @@ fun AiStudioScreen(
                                     .testTag("studio_live_preview_box"),
                                 contentAlignment = Alignment.Center
                             ) {
+                                // Subtle transparency checkerboard so auto-cropped transparent backgrounds are clearly visible
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val tile = 14.dp.toPx()
+                                    val cols = (size.width / tile).toInt() + 1
+                                    val rows = (size.height / tile).toInt() + 1
+                                    val lightTile = Color(0xFF282E3A)
+                                    val darkTile = Color(0xFF1A1E27)
+                                    for (r in 0 until rows) {
+                                        for (c in 0 until cols) {
+                                            drawRect(
+                                                color = if ((r + c) % 2 == 0) lightTile else darkTile,
+                                                topLeft = Offset(c * tile, r * tile),
+                                                size = Size(tile, tile)
+                                            )
+                                        }
+                                    }
+                                }
                                 Image(
                                     bitmap = activeBitmap.asImageBitmap(),
                                     contentDescription = "Sticker canvas preview",
-                                    contentScale = ContentScale.Crop,
+                                    contentScale = if (isActiveAutoCropped) ContentScale.Fit else ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
+                                if (isAutoCropping) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Color(0xAA0B0E14)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(color = ElectricCyan)
+                                    }
+                                }
                                 if (captionTop.isNotBlank()) {
                                     Text(
                                         text = captionTop.uppercase(),
@@ -595,6 +640,166 @@ fun AiStudioScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // SMART EDGE-DETECTION AUTO-CROP & BACKGROUND REMOVER
+            if (activeBitmap != null && aiImageState !is AiImageGenUiState.Loading) {
+                item(key = "edge_auto_crop_card") {
+                    val sensitivityLabel = when {
+                        edgeCropSensitivity < 0.38f -> "Gentle"
+                        edgeCropSensitivity <= 0.65f -> "Balanced"
+                        else -> "Strong"
+                    }
+                    Card(
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = CarbonSurface),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isActiveAutoCropped) WhatsAppEmerald.copy(alpha = 0.65f) else ElectricCyan.copy(alpha = 0.45f)
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCut,
+                                        contentDescription = "Edge detection auto-crop",
+                                        tint = ElectricCyan,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Edge-Detection Auto-Crop",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = Color.White
+                                        )
+                                        Text(
+                                            text = lastAutoCropInfo ?: "Automatically detects subject edges & removes background",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (isActiveAutoCropped) WhatsAppEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (isActiveAutoCropped) WhatsAppEmerald.copy(alpha = 0.18f) else ElevatedCarbon,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isActiveAutoCropped) WhatsAppEmerald else OutlineCarbon
+                                    )
+                                ) {
+                                    Text(
+                                        text = if (isActiveAutoCropped) "BG Removed" else "Original",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isActiveAutoCropped) WhatsAppEmerald else CyberGold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Edge Sensitivity ($sensitivityLabel)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "${(edgeCropSensitivity * 100f).roundToInt()}%",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = ElectricCyan
+                                    )
+                                }
+                                Slider(
+                                    value = edgeCropSensitivity,
+                                    onValueChange = onEdgeSensitivityChange,
+                                    valueRange = 0.15f..0.88f,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("edge_crop_sensitivity_slider"),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = ElectricCyan,
+                                        activeTrackColor = ElectricCyan,
+                                        inactiveTrackColor = OutlineCarbon
+                                    )
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(
+                                    onClick = { onAutoCropBackground(isAiTab, edgeCropSensitivity) },
+                                    enabled = !isAutoCropping,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("auto_crop_bg_btn"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = ElectricCyan,
+                                        contentColor = Color(0xFF031F24)
+                                    )
+                                ) {
+                                    if (isAutoCropping) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = Color(0xFF031F24)
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.AutoFixHigh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isActiveAutoCropped) "Re-Crop BG" else "Auto-Crop & Remove BG",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+
+                                if (isActiveAutoCropped) {
+                                    OutlinedButton(
+                                        onClick = { onRestoreOriginalBitmap(isAiTab) },
+                                        enabled = !isAutoCropping,
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("restore_original_photo_btn"),
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.65f)),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberGold)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Restore,
+                                            contentDescription = "Restore original image",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Restore", style = MaterialTheme.typography.labelLarge)
+                                    }
                                 }
                             }
                         }

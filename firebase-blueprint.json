@@ -378,6 +378,50 @@
         "sfxWeightsJson",
         "updatedAt"
       ]
+    },
+    "CloudStickerFolder": {
+      "title": "CloudStickerFolder",
+      "description": "User-defined custom folder for grouping sticker packs across My Packs and Favorites.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this folder."
+        },
+        "name": {
+          "type": "string",
+          "description": "Custom folder display name (1-40 chars)."
+        },
+        "colorHex": {
+          "type": "string",
+          "description": "Six-digit hex accent color such as #25D366."
+        },
+        "packIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "List of sticker pack IDs grouped inside this folder (0-50 entries)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the folder was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the folder was last modified."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "colorHex",
+        "packIds",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -422,6 +466,12 @@
         "$ref": "#/entities/CloudUserInterestProfile"
       },
       "description": "Strictly owner-isolated per-user interest preferences and interaction weights for the For You recommendation engine."
+    },
+    "/sticker_folders/{folderId}": {
+      "schema": {
+        "$ref": "#/entities/CloudStickerFolder"
+      },
+      "description": "Strictly owner-isolated custom user-defined folders grouping sticker packs in My Packs and Favorites."
     }
   }
 }

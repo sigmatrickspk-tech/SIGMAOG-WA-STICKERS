@@ -100,4 +100,17 @@ data class CloudUserInterestProfile(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class CloudStickerFolder(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val colorHex: String = "#25D366",
+    val packIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+
 

@@ -3,6 +3,7 @@ package com.example.firebase
 import android.content.Context
 import com.example.R
 import com.example.data.RealInternetMeme
+import com.example.data.StickerPackFolder
 import com.example.data.UserInterestProfile
 import com.example.security.SecurityUtils
 import com.google.firebase.auth.FirebaseAuth
@@ -33,6 +34,7 @@ class FirestoreAdminRepository(context: Context) {
         private const val COL_ADMINS = "admins"
         private const val COL_TRENDING_MEMES = "trending_memes"
         private const val COL_USER_INTERESTS = "user_interests"
+        private const val COL_FOLDERS = "sticker_folders"
         private val RULES_HTTPS_REGEX = Regex("^https://[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(/.*)?$")
     }
 
@@ -580,6 +582,87 @@ class FirestoreAdminRepository(context: Context) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+        }
+    }
+
+    // --- Custom User Sticker Pack Folders (Owner-Only) ---
+
+    fun observeStickerFolders(): Flow<List<CloudStickerFolder>> = callbackFlow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val registration = db.collection(COL_FOLDERS)
+            .whereEqualTo("userId", uid)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val folders = snapshot?.documents?.mapNotNull { doc ->
+                    doc.toObject(
+                        CloudStickerFolder::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }.orEmpty().sortedByDescending { it.updatedAt?.seconds ?: 0L }
+                trySend(folders)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    suspend fun upsertStickerFolder(folder: StickerPackFolder): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val safeId = sanitizeDocId(folder.id)
+        val path = "$COL_FOLDERS/$safeId"
+        val cleanName = folder.name.trim().ifBlank { "My Folder" }.take(40)
+        val cleanHex = if (Regex("^#[0-9A-Fa-f]{6}$").matches(folder.colorHex)) folder.colorHex else "#25D366"
+        val cleanPackIds = folder.packIds
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(50)
+
+        try {
+            val docRef = db.collection(COL_FOLDERS).document(safeId)
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                val updates = mapOf(
+                    "name" to cleanName,
+                    "colorHex" to cleanHex,
+                    "packIds" to cleanPackIds,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.update(updates).await()
+            } else {
+                val payload = mapOf(
+                    "userId" to uid,
+                    "name" to cleanName,
+                    "colorHex" to cleanHex,
+                    "packIds" to cleanPackIds,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+        }
+    }
+
+    suspend fun deleteStickerFolder(folderId: String): Result<Unit> = runCatching {
+        requireUserId()
+        val safeId = sanitizeDocId(folderId)
+        val path = "$COL_FOLDERS/$safeId"
+        try {
+            db.collection(COL_FOLDERS).document(safeId).delete().await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
         }
     }
 

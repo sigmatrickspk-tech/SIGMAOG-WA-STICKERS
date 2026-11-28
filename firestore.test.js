@@ -114,6 +114,19 @@ function validUserInterestPayload(uid, overrides = {}) {
   };
 }
 
+function validStickerFolderPayload(uid, overrides = {}) {
+  const ts = nowDate();
+  return {
+    userId: uid,
+    name: 'Squad Roasts',
+    colorHex: '#25D366',
+    packIds: ['pack_real_desi_memes', 'pack_savage_roasts'],
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
 before(async () => {
   testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,
@@ -148,6 +161,8 @@ test('1. Unauthenticated users cannot read or write any collection', async () =>
   await assertFails(unauthDb.collection('trending_memes').doc('meme_1').set(validTrendingMemePayload('anon')));
   await assertFails(unauthDb.collection('user_interests').doc('user_1').get());
   await assertFails(unauthDb.collection('user_interests').doc('user_1').set(validUserInterestPayload('user_1')));
+  await assertFails(unauthDb.collection('sticker_folders').doc('fld_123456').get());
+  await assertFails(unauthDb.collection('sticker_folders').doc('fld_123456').set(validStickerFolderPayload('user_1')));
 });
 
 test('2. Verified bootstrap admin can create, list all, toggle live/hide, and delete sticker packs', async () => {
@@ -335,4 +350,42 @@ test('10. User interest profiles enforce strict owner-only access, deny collecti
 
   await assertSucceeds(profileRef1.delete());
 });
+
+test('11. Sticker folders enforce strict owner-only CRUD, filtered queries, and schema validation', async () => {
+  const user1Db = testEnv.authenticatedContext('user_1', { email: 'u1@example.com', email_verified: true }).firestore(DATABASE_ID);
+  const user2Db = testEnv.authenticatedContext('user_2', { email: 'u2@example.com', email_verified: true }).firestore(DATABASE_ID);
+
+  const folderRef1 = user1Db.collection('sticker_folders').doc('fld_squad_1');
+  await assertSucceeds(folderRef1.set(validStickerFolderPayload('user_1')));
+  await assertSucceeds(folderRef1.get());
+  await assertSucceeds(user1Db.collection('sticker_folders').where('userId', '==', 'user_1').get());
+
+  // Owner can rename, recolor, and update packIds while preserving createdAt
+  await assertSucceeds(folderRef1.update({
+    name: 'VIP Desi Packs',
+    colorHex: '#00E5FF',
+    packIds: ['pack_real_desi_memes'],
+    updatedAt: nowDate(),
+  }));
+
+  // Unfiltered list query must fail
+  await assertFails(user1Db.collection('sticker_folders').get());
+
+  // Cross-user access, update, impersonation, and delete must fail
+  await assertFails(user2Db.collection('sticker_folders').doc('fld_squad_1').get());
+  await assertFails(user2Db.collection('sticker_folders').doc('fld_squad_1').update({ name: 'Hacked', updatedAt: nowDate() }));
+  await assertFails(user2Db.collection('sticker_folders').doc('fld_squad_1').delete());
+  await assertFails(user2Db.collection('sticker_folders').doc('fld_spoof').set(validStickerFolderPayload('user_1')));
+
+  // Ghost fields, invalid color hex, oversized packIds (>50), and immutable createdAt mutation must fail
+  await assertFails(user1Db.collection('sticker_folders').doc('fld_ghost').set(validStickerFolderPayload('user_1', { id: 'fld_ghost' })));
+  await assertFails(user1Db.collection('sticker_folders').doc('fld_badcolor').set(validStickerFolderPayload('user_1', { colorHex: 'red' })));
+  const tooManyPacks = Array.from({ length: 51 }, (_, i) => `pack_${i}`);
+  await assertFails(user1Db.collection('sticker_folders').doc('fld_big').set(validStickerFolderPayload('user_1', { packIds: tooManyPacks })));
+  await assertFails(folderRef1.update({ createdAt: new Date(1000), updatedAt: nowDate() }));
+
+  // Owner can delete their own folder
+  await assertSucceeds(folderRef1.delete());
+});
+
 
