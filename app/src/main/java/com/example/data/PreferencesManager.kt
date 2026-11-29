@@ -71,7 +71,9 @@ data class AppSettings(
     val lastSeenChangelogVersionCode: Int = 0,
     val rememberMeEnabled: Boolean = true,
     val rememberedLoginEmail: String = "",
-    val customUserDisplayName: String = ""
+    val customUserDisplayName: String = "",
+    val appThemeMode: String = AppThemeMode.SYSTEM.name,
+    val catalogCleanupVersion: Int = 0
 ) {
     val isCustomAdminPinSet: Boolean
         get() = adminPasscodeSalt.isNotBlank() && adminPasscodeHash.isNotBlank()
@@ -119,6 +121,8 @@ class PreferencesManager(private val context: Context) {
         val REMEMBER_ME_ENABLED = booleanPreferencesKey("remember_me_enabled")
         val REMEMBERED_LOGIN_EMAIL = stringPreferencesKey("remembered_login_email")
         val CUSTOM_USER_DISPLAY_NAME = stringPreferencesKey("custom_user_display_name")
+        val APP_THEME_MODE = stringPreferencesKey("app_theme_mode")
+        val CATALOG_CLEANUP_VERSION = intPreferencesKey("catalog_cleanup_version")
     }
 
     val settingsFlow: Flow<AppSettings> = context.sigmaDataStore.data.map { prefs ->
@@ -174,8 +178,26 @@ class PreferencesManager(private val context: Context) {
             lastSeenChangelogVersionCode = prefs[Keys.LAST_SEEN_CHANGELOG_VERSION] ?: 0,
             rememberMeEnabled = prefs[Keys.REMEMBER_ME_ENABLED] ?: true,
             rememberedLoginEmail = prefs[Keys.REMEMBERED_LOGIN_EMAIL] ?: "",
-            customUserDisplayName = prefs[Keys.CUSTOM_USER_DISPLAY_NAME] ?: ""
+            customUserDisplayName = prefs[Keys.CUSTOM_USER_DISPLAY_NAME] ?: "",
+            appThemeMode = prefs[Keys.APP_THEME_MODE] ?: AppThemeMode.SYSTEM.name,
+            catalogCleanupVersion = prefs[Keys.CATALOG_CLEANUP_VERSION] ?: 0
         )
+    }
+
+    suspend fun setAppThemeMode(mode: AppThemeMode) {
+        context.sigmaDataStore.edit { prefs ->
+            prefs[Keys.APP_THEME_MODE] = mode.name
+        }
+    }
+
+    suspend fun getCatalogCleanupVersion(): Int {
+        return context.sigmaDataStore.data.first()[Keys.CATALOG_CLEANUP_VERSION] ?: 0
+    }
+
+    suspend fun setCatalogCleanupVersion(version: Int) {
+        context.sigmaDataStore.edit { prefs ->
+            prefs[Keys.CATALOG_CLEANUP_VERSION] = version
+        }
     }
 
     suspend fun saveRememberMePreference(enabled: Boolean, email: String) {
@@ -874,6 +896,17 @@ class PreferencesManager(private val context: Context) {
     private fun sha256Hex(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    suspend fun setActiveLocalUserSession(email: String, username: String = "") {
+        val cleanEmail = email.trim().lowercase()
+        val cleanName = username.trim()
+        context.sigmaDataStore.edit { prefs ->
+            prefs[Keys.ACTIVE_LOCAL_EMAIL] = cleanEmail
+            if (cleanName.isNotBlank() && prefs[Keys.CUSTOM_USER_DISPLAY_NAME].isNullOrBlank()) {
+                prefs[Keys.CUSTOM_USER_DISPLAY_NAME] = cleanName
+            }
+        }
     }
 
     suspend fun clearActiveLocalUserSession() {

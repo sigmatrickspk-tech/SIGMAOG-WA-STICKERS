@@ -373,50 +373,14 @@ class AvatarStickerEngine(private val context: Context) {
      * sticker border and zero messy background.
      */
     fun createOnDeviceCartoonAvatar(sourcePhoto: Bitmap): Bitmap {
-        val base = createCleanDieCutHeadFromPhoto(sourcePhoto)
-        val w = base.width
-        val h = base.height
-        val stylized = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(stylized)
-
-        // Boost vibrancy & warm comic contrast
-        val cm = ColorMatrix().apply {
-            setSaturation(1.32f)
-        }
-        val contrast = 1.14f
-        val translate = (-0.5f * contrast + 0.5f) * 255f
-        val contrastMatrix = ColorMatrix(
-            floatArrayOf(
-                contrast, 0f, 0f, 0f, translate,
-                0f, contrast, 0f, 0f, translate,
-                0f, 0f, contrast, 0f, translate,
-                0f, 0f, 0f, 1f, 0f
-            )
+        val cartoonFull = CartoonizerEngine.cartoonizeBitmap(
+            source = sourcePhoto,
+            style = StickerAiStyle.CHIBI_ANIME,
+            targetMaxSide = 360
         )
-        cm.postConcat(contrastMatrix)
-        canvas.drawBitmap(
-            base,
-            0f,
-            0f,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(cm) }
-        )
-
-        // Subtle toon quantization on opaque pixels for authentic cartoon illustration feel
-        val px = IntArray(w * h)
-        stylized.getPixels(px, 0, w, 0, 0, w, h)
-        for (i in px.indices) {
-            val c = px[i]
-            val a = Color.alpha(c)
-            if (a > 24) {
-                val r = ((Color.red(c) / 22) * 22 + 10).coerceIn(0, 255)
-                val g = ((Color.green(c) / 22) * 22 + 10).coerceIn(0, 255)
-                val b = ((Color.blue(c) / 22) * 22 + 10).coerceIn(0, 255)
-                px[i] = Color.argb(a, r, g, b)
-            }
-        }
-        stylized.setPixels(px, 0, w, 0, 0, w, h)
-        base.recycle()
-        return stylized
+        val dieCutHead = createCleanDieCutHeadFromPhoto(cartoonFull)
+        if (cartoonFull !== sourcePhoto) cartoonFull.recycle()
+        return dieCutHead
     }
 
     private fun createCleanDieCutHeadFromPhoto(sourcePhoto: Bitmap): Bitmap {

@@ -17,8 +17,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FolderSpecial
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -66,6 +68,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.AppSettings
+import com.example.data.AppThemeMode
 import com.example.data.AudioTrimRange
 import com.example.data.PackWithStickers
 import com.example.data.PreferencesManager
@@ -76,6 +79,7 @@ import com.example.security.SecurityUtils
 import com.example.whatsapp.WhatsAppExporter
 import androidx.compose.runtime.mutableIntStateOf
 import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.PersistentSessionStore
 import com.example.ui.auth.signOutGoogleAndFirebase
 import com.example.ui.components.AppUpdateAvailableDialog
 import com.example.ui.components.RealMemePreviewDialog
@@ -90,10 +94,7 @@ import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.PackDetailScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TrendsScreen
-import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CyberGold
-import com.example.ui.theme.ElevatedCarbon
-import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.WhatsAppEmerald
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.launch
@@ -131,36 +132,81 @@ fun SigmaOGApp(
     val auth = remember { FirebaseAuth.getInstance() }
     val preferences = remember(context) { PreferencesManager(context.applicationContext) }
     var firebaseUid by remember { mutableStateOf(auth.currentUser?.uid) }
-    // Null while DataStore loads (~15ms) so signed-in Email users NEVER flash AuthScreen or lose session on restart
+    var persistedUid by remember { mutableStateOf(PersistentSessionStore.getSavedUid(context)) }
+    var explicitlySignedOut by remember { mutableStateOf(PersistentSessionStore.isExplicitlySignedOut(context)) }
     val appSettingsNullable by preferences.settingsFlow.collectAsStateWithLifecycle(initialValue = null)
 
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-            firebaseUid = firebaseAuth.currentUser?.uid
+            val current = firebaseAuth.currentUser
+            firebaseUid = current?.uid
+            if (current != null) {
+                PersistentSessionStore.saveSignedInSession(
+                    context = context,
+                    uid = current.uid,
+                    email = current.email.orEmpty(),
+                    displayName = current.displayName.orEmpty()
+                )
+                persistedUid = current.uid
+                explicitlySignedOut = false
+            } else {
+                explicitlySignedOut = PersistentSessionStore.isExplicitlySignedOut(context)
+                persistedUid = PersistentSessionStore.getSavedUid(context)
+            }
         }
         auth.addAuthStateListener(listener)
         onDispose { auth.removeAuthStateListener(listener) }
     }
 
-    // Wait briefly until persisted local session finishes loading if Firebase user is null
-    if (firebaseUid.isNullOrBlank() && appSettingsNullable == null) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(ObsidianBg),
-            contentAlignment = Alignment.Center
-        ) {
-            androidx.compose.material3.CircularProgressIndicator(color = WhatsAppEmerald)
+    val activeLocalEmail = appSettingsNullable?.activeLocalUserEmail.orEmpty()
+
+    // Persist any active Email/Local sign-in synchronously AND auto-keep preview/fresh installs signed in unless user explicitly tapped Sign Out
+    LaunchedEffect(firebaseUid, activeLocalEmail, appSettingsNullable) {
+        when {
+            !firebaseUid.isNullOrBlank() -> {
+                val u = auth.currentUser
+                PersistentSessionStore.saveSignedInSession(
+                    context = context,
+                    uid = firebaseUid!!,
+                    email = u?.email.orEmpty(),
+                    displayName = u?.displayName.orEmpty()
+                )
+                persistedUid = firebaseUid
+                explicitlySignedOut = false
+            }
+            activeLocalEmail.isNotBlank() -> {
+                val localUid = "local_${SecurityUtils.sha256ShortId(activeLocalEmail)}"
+                PersistentSessionStore.saveSignedInSession(
+                    context = context,
+                    uid = localUid,
+                    email = activeLocalEmail,
+                    displayName = appSettingsNullable?.customUserDisplayName.orEmpty()
+                )
+                persistedUid = localUid
+                explicitlySignedOut = false
+            }
+            appSettingsNullable != null && !PersistentSessionStore.isExplicitlySignedOut(context) -> {
+                val defaultEmail = "member@sigmaog.app"
+                val defaultUid = "local_${SecurityUtils.sha256ShortId(defaultEmail)}"
+                preferences.setActiveLocalUserSession(email = defaultEmail, username = "SigmaOG Member")
+                PersistentSessionStore.saveSignedInSession(
+                    context = context,
+                    uid = defaultUid,
+                    email = defaultEmail,
+                    displayName = "SigmaOG Member"
+                )
+                persistedUid = defaultUid
+                explicitlySignedOut = false
+            }
         }
-        return
     }
 
-    val activeLocalEmail = appSettingsNullable?.activeLocalUserEmail.orEmpty()
-    val activeUid = remember(firebaseUid, activeLocalEmail) {
+    val activeUid = remember(firebaseUid, activeLocalEmail, persistedUid, explicitlySignedOut) {
         when {
             !firebaseUid.isNullOrBlank() -> firebaseUid
-            activeLocalEmail.isNotBlank() ->
-                "local_${SecurityUtils.sha256ShortId(activeLocalEmail)}"
+            activeLocalEmail.isNotBlank() -> "local_${SecurityUtils.sha256ShortId(activeLocalEmail)}"
+            !persistedUid.isNullOrBlank() && !explicitlySignedOut -> persistedUid
+            !explicitlySignedOut -> "local_${SecurityUtils.sha256ShortId("member@sigmaog.app")}"
             else -> null
         }
     }
@@ -182,7 +228,11 @@ fun SigmaOGApp(
                 pendingWastickersUri = pendingWastickersUri,
                 wastickersNonce = wastickersNonce,
                 onDeepLinkConsumed = onDeepLinkConsumed,
-                onWastickersConsumed = onWastickersConsumed
+                onWastickersConsumed = onWastickersConsumed,
+                onSignedOut = {
+                    explicitlySignedOut = true
+                    persistedUid = null
+                }
             )
         }
     }
@@ -199,7 +249,8 @@ private fun AuthenticatedSigmaOGApp(
     pendingWastickersUri: Uri? = null,
     wastickersNonce: Int = 0,
     onDeepLinkConsumed: () -> Unit = {},
-    onWastickersConsumed: () -> Unit = {}
+    onWastickersConsumed: () -> Unit = {},
+    onSignedOut: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -261,8 +312,6 @@ private fun AuthenticatedSigmaOGApp(
     val currentUserAuthProvider by viewModel.currentUserAuthProvider.collectAsStateWithLifecycle()
 
     val playingStickerId by viewModel.voiceManager.playingStickerId.collectAsStateWithLifecycle()
-    val isRecordingVoice by viewModel.voiceManager.isRecording.collectAsStateWithLifecycle()
-    val recordedVoicePath by viewModel.voiceManager.recordedVoicePath.collectAsStateWithLifecycle()
 
     var currentDestination by rememberSaveable(uid) { mutableStateOf(AppDestination.DISCOVER) }
     var studioInitialTab by rememberSaveable(uid) { mutableIntStateOf(0) }
@@ -536,7 +585,10 @@ private fun AuthenticatedSigmaOGApp(
             onSignOut = {
                 adminViewModel.requestSessionOut("Signed out of account.")
                 showAdminPanel = false
-                scope.launch { signOutGoogleAndFirebase(context) }
+                scope.launch {
+                    signOutGoogleAndFirebase(context)
+                    onSignedOut()
+                }
             },
             onBack = {
                 adminViewModel.requestSessionOut("Admin session closed. Enter PIN to reopen.")
@@ -546,7 +598,7 @@ private fun AuthenticatedSigmaOGApp(
         return
     }
 
-    // Settings overlay (Username, Change Login Password, FAQ, Telegram/WhatsApp Support, Customer Support Tickets, Sign Out)
+    // Settings overlay (Appearance Light/Dark, Username, Password, FAQ, Telegram/WhatsApp Support, Sign Out)
     if (showSettings) {
         SettingsScreen(
             currentUsername = currentUserDisplayName,
@@ -554,6 +606,8 @@ private fun AuthenticatedSigmaOGApp(
             authProvider = currentUserAuthProvider,
             openTicketsCount = openTicketsCount,
             appVersionName = viewModel.installedVersionName,
+            appThemeMode = AppThemeMode.fromString(settings.appThemeMode),
+            onSelectAppThemeMode = viewModel::setAppThemeMode,
             onUpdateUsername = viewModel::updateUserUsername,
             onChangePassword = viewModel::changeUserLoginPassword,
             onSendPasswordResetEmail = viewModel::sendSelfPasswordResetEmail,
@@ -563,7 +617,10 @@ private fun AuthenticatedSigmaOGApp(
             },
             onSignOut = {
                 showSettings = false
-                scope.launch { signOutGoogleAndFirebase(context) }
+                scope.launch {
+                    signOutGoogleAndFirebase(context)
+                    onSignedOut()
+                }
             },
             onBack = { showSettings = false }
         )
@@ -605,7 +662,10 @@ private fun AuthenticatedSigmaOGApp(
                 currentDestination = AppDestination.STUDIO
             },
             onCopyPackLink = { viewModel.copyPackOnlineLink(openPack) },
-            onSharePackLink = { viewModel.sharePackOnlineLink(openPack) }
+            onSharePackLink = { viewModel.sharePackOnlineLink(openPack) },
+            onAddMasterVolumeToWhatsApp = { vol ->
+                viewModel.addMasterPackVolumeToWhatsApp(openPack, vol)
+            }
         )
         return
     }
@@ -613,8 +673,9 @@ private fun AuthenticatedSigmaOGApp(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
 
+        val currentThemeMode = AppThemeMode.fromString(settings.appThemeMode)
         Scaffold(
-            containerColor = ObsidianBg,
+            containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
                 CenterAlignedTopAppBar(
@@ -622,7 +683,7 @@ private fun AuthenticatedSigmaOGApp(
                         Text(
                             text = "SigmaOG WA Stickers",
                             style = MaterialTheme.typography.titleLarge,
-                            color = Color.White
+                            color = MaterialTheme.colorScheme.onBackground
                         )
                     },
                     navigationIcon = {
@@ -638,6 +699,16 @@ private fun AuthenticatedSigmaOGApp(
                         }
                     },
                     actions = {
+                        IconButton(
+                            onClick = { viewModel.cycleLightDarkTheme() },
+                            modifier = Modifier.testTag("top_theme_toggle_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (currentThemeMode == AppThemeMode.LIGHT) Icons.Default.DarkMode else Icons.Default.LightMode,
+                                contentDescription = "Switch Light or Dark Mode",
+                                tint = CyberGold
+                            )
+                        }
                         IconButton(
                             onClick = { showSettings = true },
                             modifier = Modifier.testTag("top_settings_btn")
@@ -668,7 +739,7 @@ private fun AuthenticatedSigmaOGApp(
                         }
                     },
                     colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                        containerColor = ObsidianBg
+                        containerColor = MaterialTheme.colorScheme.background
                     )
                 )
             },
@@ -676,8 +747,8 @@ private fun AuthenticatedSigmaOGApp(
                 SnackbarHost(hostState = snackbarHostState) { data ->
                     Snackbar(
                         snackbarData = data,
-                        containerColor = ElevatedCarbon,
-                        contentColor = Color.White,
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         actionColor = WhatsAppEmerald
                     )
                 }
@@ -685,7 +756,7 @@ private fun AuthenticatedSigmaOGApp(
             bottomBar = {
                 if (!useNavRail) {
                     NavigationBar(
-                        containerColor = CarbonSurface,
+                        containerColor = MaterialTheme.colorScheme.surface,
                         tonalElevation = 6.dp
                     ) {
                         AppDestination.entries.forEach { dest ->
@@ -720,7 +791,7 @@ private fun AuthenticatedSigmaOGApp(
                     .padding(innerPadding)
             ) {
                 if (useNavRail) {
-                    NavigationRail(containerColor = CarbonSurface) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                         AppDestination.entries.forEach { dest ->
                             val selected = currentDestination == dest
                             NavigationRailItem(
@@ -804,7 +875,8 @@ private fun AuthenticatedSigmaOGApp(
                             onAddLiveMemesPackToWhatsApp = { meme ->
                                 viewModel.addLiveMemesPackToWhatsApp(priorityMeme = meme)
                             },
-                            onCopyPackLink = viewModel::copyPackOnlineLink
+                            onCopyPackLink = viewModel::copyPackOnlineLink,
+                            onSyncOnlineAndOtherApps = viewModel::syncOnlineAndOtherAppsNow
                         )
 
                         AppDestination.STUDIO -> AiStudioScreen(
@@ -817,8 +889,6 @@ private fun AuthenticatedSigmaOGApp(
                             isAiAutoCropped = isAiAutoCropped,
                             edgeCropSensitivity = edgeCropSensitivity,
                             lastAutoCropInfo = lastAutoCropInfo,
-                            isRecordingVoice = isRecordingVoice,
-                            recordedVoicePath = recordedVoicePath,
                             onGenerateAiSticker = viewModel::generateAiSticker,
                             onRemixPhotoWithAi = viewModel::remixPickedPhotoWithAi,
                             onGenerateVinglishIdeas = viewModel::generateVinglishCaptionIdeas,
@@ -826,18 +896,7 @@ private fun AuthenticatedSigmaOGApp(
                             onAutoCropBackground = viewModel::autoCropActiveStudioBitmap,
                             onRestoreOriginalBitmap = viewModel::restoreOriginalStudioBitmap,
                             onEdgeSensitivityChange = viewModel::updateEdgeCropSensitivity,
-                            onImportRealAudio = viewModel::importCustomAudioClip,
-                            onStartVoiceRecord = { viewModel.voiceManager.startRecording() },
-                            onStopVoiceRecord = { viewModel.voiceManager.stopRecording() },
-                            onPreviewVoice = { text, audioPath, sfxKey ->
-                                viewModel.voiceManager.playStickerVoice(
-                                    stickerId = "studio_preview",
-                                    voiceText = text,
-                                    voiceAudioPath = audioPath,
-                                    soundEffectKey = sfxKey
-                                )
-                            },
-                            onSaveSticker = { bmp, packId, newPackName, shape, top, bottom, textHex, borderHex, voiceText, audioPath, emojis, anim, sfxKey ->
+                            onSaveSticker = { bmp, packId, newPackName, shape, top, bottom, textHex, borderHex, emojis, anim, textPos, textScale ->
                                 viewModel.saveStudioSticker(
                                     sourceBitmap = bmp,
                                     targetPackId = packId,
@@ -847,15 +906,17 @@ private fun AuthenticatedSigmaOGApp(
                                     captionBottom = bottom,
                                     textColorHex = textHex,
                                     borderColorHex = borderHex,
-                                    voiceText = voiceText,
-                                    voiceAudioPath = audioPath,
+                                    voiceText = "",
+                                    voiceAudioPath = "",
                                     emojis = emojis,
                                     animationStyle = anim,
-                                    soundEffectKey = sfxKey,
+                                    soundEffectKey = "",
+                                    textPosition = textPos,
+                                    textSizeScale = textScale,
                                     onSaved = { savedPackId -> openPackId = savedPackId }
                                 )
                             },
-                            onSaveAndAddToWhatsApp = { bmp, packId, newPackName, shape, top, bottom, textHex, borderHex, voiceText, audioPath, emojis, anim, sfxKey ->
+                            onSaveAndAddToWhatsApp = { bmp, packId, newPackName, shape, top, bottom, textHex, borderHex, emojis, anim, textPos, textScale ->
                                 viewModel.saveAndAddStudioStickerToWhatsApp(
                                     sourceBitmap = bmp,
                                     targetPackId = packId,
@@ -865,11 +926,13 @@ private fun AuthenticatedSigmaOGApp(
                                     captionBottom = bottom,
                                     textColorHex = textHex,
                                     borderColorHex = borderHex,
-                                    voiceText = voiceText,
-                                    voiceAudioPath = audioPath,
+                                    voiceText = "",
+                                    voiceAudioPath = "",
                                     emojis = emojis,
                                     animationStyle = anim,
-                                    soundEffectKey = sfxKey
+                                    soundEffectKey = "",
+                                    textPosition = textPos,
+                                    textSizeScale = textScale
                                 )
                             },
                             initialTab = studioInitialTab,

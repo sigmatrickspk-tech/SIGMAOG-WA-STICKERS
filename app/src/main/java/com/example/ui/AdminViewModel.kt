@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -11,10 +12,14 @@ import com.example.data.AdBannerEntity
 import com.example.data.AppSettings
 import com.example.data.AutoStickerEngine
 import com.example.data.BannerNetworkType
+import com.example.data.DownloadPerformanceMonitor
+import com.example.data.DownloadPerformanceSnapshot
+import com.example.data.ExternalStickerSourcesEngine
 import com.example.data.PackWithStickers
 import com.example.data.PreferencesManager
 import com.example.data.RealMemeApiService
 import com.example.data.ResilientApiManager
+import com.example.data.ScrapedStickerPack
 import com.example.data.SeedPacksCatalog
 import com.example.data.StickerAnimationStyle
 import com.example.data.StickerEntity
@@ -49,7 +54,12 @@ import java.util.UUID
 import com.example.data.LocalEmailUserRecord
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.tasks.await
+import org.json.JSONArray
+import org.json.JSONObject
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private const val TAG = "AdminViewModel"
 private const val MAX_FAILED_PIN_ATTEMPTS = 5
@@ -59,6 +69,13 @@ sealed interface CloudSyncState {
     data object Loading : CloudSyncState
     data object Ready : CloudSyncState
     data class Error(val message: String) : CloudSyncState
+}
+
+sealed interface AdminLinkPreviewState {
+    data object Idle : AdminLinkPreviewState
+    data object Loading : AdminLinkPreviewState
+    data class Ready(val pack: ScrapedStickerPack) : AdminLinkPreviewState
+    data class Error(val message: String) : AdminLinkPreviewState
 }
 
 data class ManagedUserItem(
@@ -286,8 +303,25 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
     val apiFailoverSummary = ResilientApiManager.summary
 
+    // Hidden Admin-only performance monitoring telemetry (never exposed in regular user screens)
+    val downloadPerfSnapshot: StateFlow<DownloadPerformanceSnapshot> = DownloadPerformanceMonitor.snapshot
+
+    fun resetDownloadPerformanceMetrics() {
+        DownloadPerformanceMonitor.reset()
+        _statusMessage.value = "Download performance telemetry reset."
+    }
+
     private val _isRunningAutoJob = MutableStateFlow(false)
     val isRunningAutoJob: StateFlow<Boolean> = _isRunningAutoJob.asStateFlow()
+
+    private val _linkPreviewState = MutableStateFlow<AdminLinkPreviewState>(AdminLinkPreviewState.Idle)
+    val linkPreviewState: StateFlow<AdminLinkPreviewState> = _linkPreviewState.asStateFlow()
+
+    private val _isPublishingLinkPack = MutableStateFlow(false)
+    val isPublishingLinkPack: StateFlow<Boolean> = _isPublishingLinkPack.asStateFlow()
+
+    private val _isUploadingPhotos = MutableStateFlow(false)
+    val isUploadingPhotos: StateFlow<Boolean> = _isUploadingPhotos.asStateFlow()
 
     private val _cloudSyncState = MutableStateFlow<CloudSyncState>(CloudSyncState.Loading)
     val cloudSyncState: StateFlow<CloudSyncState> = _cloudSyncState.asStateFlow()
@@ -763,6 +797,159 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             localRepo.deleteSticker(sticker.id, sticker.imagePath)
             _statusMessage.value = "Sticker deleted."
+        }
+    }
+
+    // --- Admin Upload Photos -> Stickers & WhatsApp Sticker Share Link Importer ---
+
+    fun uploadAdminPhotosAsStickers(
+        uris: List<Uri>,
+        targetPackId: String?,
+        newPackName: String?,
+        category: String
+    ) {
+        if (uris.isEmpty()) {
+            _statusMessage.value = "Pick at least 1 photo to upload as stickers."
+            return
+        }
+        if (_isUploadingPhotos.value) return
+        recordAdminActivity()
+        viewModelScope.launch {
+            _isUploadingPhotos.value = true
+            try {
+                val (pack, addedCount) = localRepo.saveAdminUploadedPhotoStickers(
+                    uris = uris,
+                    targetPackId = targetPackId?.takeIf { it.isNotBlank() },
+                    newPackName = newPackName?.takeIf { it.isNotBlank() },
+                    category = category.ifBlank { "Admin Uploads" }
+                )
+                if (pack != null && addedCount > 0) {
+                    _statusMessage.value =
+                        "Uploaded $addedCount photo sticker(s) to '${pack.pack.name}' & updated All Stickers Mega Pack!"
+                } else {
+                    _statusMessage.value = "Could not process selected photos. Try JPG, PNG, or WebP images."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Admin photo sticker upload failed", e)
+                _statusMessage.value = "Upload failed: ${e.localizedMessage ?: "Try again"}"
+            } finally {
+                _isUploadingPhotos.value = false
+            }
+        }
+    }
+
+    fun fetchStickerLinkPreview(rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) {
+            _linkPreviewState.value = AdminLinkPreviewState.Error("Paste a WhatsApp sticker pack link first.")
+            return
+        }
+        recordAdminActivity()
+        viewModelScope.launch {
+            _linkPreviewState.value = AdminLinkPreviewState.Loading
+            try {
+                val result = ExternalStickerSourcesEngine.fetchStickerPackFromShareUrl(trimmed)
+                val scraped = result.getOrNull()
+                if (scraped != null && scraped.stickerUrls.isNotEmpty()) {
+                    _linkPreviewState.value = AdminLinkPreviewState.Ready(scraped)
+                    _statusMessage.value = "Found ${scraped.stickerUrls.size} stickers in '${scraped.title}'! Review & publish below."
+                } else {
+                    _linkPreviewState.value = AdminLinkPreviewState.Error(
+                        result.exceptionOrNull()?.localizedMessage
+                            ?: "No stickers found at that link. Try a getstickerpack.com, sticker.ly, sigstick.com, or direct sticker page URL."
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Sticker link preview failed", e)
+                _linkPreviewState.value = AdminLinkPreviewState.Error(
+                    e.localizedMessage ?: "Failed to read stickers from link."
+                )
+            }
+        }
+    }
+
+    fun clearLinkPreview() {
+        _linkPreviewState.value = AdminLinkPreviewState.Idle
+    }
+
+    fun publishScrapedLinkPack(customTitle: String, customCategory: String) {
+        val current = _linkPreviewState.value as? AdminLinkPreviewState.Ready ?: return
+        if (_isPublishingLinkPack.value) return
+        recordAdminActivity()
+        viewModelScope.launch {
+            _isPublishingLinkPack.value = true
+            try {
+                val scraped = current.pack
+                val resolvedTitle = customTitle.trim().ifBlank { scraped.title }.take(56)
+                val resolvedCategory = customCategory.trim().ifBlank { scraped.category }.take(32)
+                val customizedPack = scraped.copy(
+                    title = resolvedTitle,
+                    category = resolvedCategory
+                )
+
+                val importedCount = ExternalStickerSourcesEngine.importScrapedPackIntoRepository(
+                    pack = customizedPack,
+                    repository = localRepo,
+                    maxStickers = 30
+                )
+
+                var mirroredToCloud = false
+                if (importedCount >= 3 && FirebaseAuth.getInstance().currentUser != null) {
+                    val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                    val arr = JSONArray()
+                    customizedPack.stickerUrls.take(24).forEachIndexed { idx, imgUrl ->
+                        if (imgUrl.startsWith("https://")) {
+                            arr.put(
+                                JSONObject().apply {
+                                    put("captionTop", "")
+                                    put("captionBottom", "")
+                                    put("voiceText", "$resolvedTitle ${idx + 1}")
+                                    put("emojis", "🔥,😂")
+                                    put("sfxKey", "")
+                                    put("accent", "#25D366")
+                                    put("imageUrl", imgUrl)
+                                    put("style", "CLEAN_BORDERLESS")
+                                    put("anim", StickerAnimationStyle.BOUNCE.name)
+                                    put("prompt", resolvedTitle)
+                                }
+                            )
+                        }
+                    }
+                    if (arr.length() >= 3) {
+                        mirroredToCloud = cloudRepo.publishDailyDrop(
+                            dropId = customizedPack.packId.take(40),
+                            packName = resolvedTitle,
+                            publisher = "SigmaOG Admin Import",
+                            category = resolvedCategory,
+                            description = "Imported from ${customizedPack.sourceLabel} ($importedCount stickers)",
+                            dropDate = todayKey,
+                            heatScore = 96,
+                            stickersJson = arr.toString(),
+                            published = true
+                        ).isSuccess
+                    }
+                }
+
+                if (importedCount > 0) {
+                    _linkPreviewState.value = AdminLinkPreviewState.Idle
+                    val otaNote = if (mirroredToCloud) " & pushed OTA to all users!" else " & added to All Stickers Mega Pack!"
+                    _statusMessage.value =
+                        "Published '$resolvedTitle' ($importedCount stickers) ready for WhatsApp$otaNote"
+                } else {
+                    _statusMessage.value = "Could not download stickers from that link. Check connection & retry."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Publishing scraped link pack failed", e)
+                _statusMessage.value = "Publish failed: ${e.localizedMessage ?: "Try again"}"
+            } finally {
+                _isPublishingLinkPack.value = false
+            }
         }
     }
 

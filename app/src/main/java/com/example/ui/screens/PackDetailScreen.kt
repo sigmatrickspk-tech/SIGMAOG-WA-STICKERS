@@ -60,18 +60,17 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.PackWithStickers
 import com.example.data.StickerEntity
+import com.example.data.StickerRepository
 import com.example.ui.components.FeatureBadge
 import com.example.ui.components.StickerThumbnailTile
-import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CyberGold
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.ElevatedCarbon
 import com.example.ui.theme.HyperMagenta
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.OutlineCarbon
 import com.example.ui.theme.WhatsAppEmerald
 import com.example.whatsapp.WhatsAppExporter
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,23 +87,26 @@ fun PackDetailScreen(
     onDeleteSticker: (StickerEntity) -> Unit,
     onAddMoreInStudio: () -> Unit,
     onCopyPackLink: () -> Unit = {},
-    onSharePackLink: () -> Unit = {}
+    onSharePackLink: () -> Unit = {},
+    onAddMasterVolumeToWhatsApp: (Int) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
     val pack = packWithStickers.pack
+    val isMasterPack = pack.id == StickerRepository.ALL_STICKERS_MASTER_PACK_ID
     val stickers = packWithStickers.orderedStickers
+    val totalMasterVolumes = remember(stickers.size) { ((stickers.size + 29) / 30).coerceAtLeast(1) }
     val onlinePackUrl = remember(pack.id) { WhatsAppExporter.buildPackOnlineUrl(pack.id) }
 
     Scaffold(
-        containerColor = ObsidianBg,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = {
                     Text(
                         text = pack.name,
                         style = MaterialTheme.typography.titleLarge,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                 },
                 navigationIcon = {
@@ -115,11 +117,11 @@ fun PackDetailScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.cd_back),
-                            tint = Color.White
+                            tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = ObsidianBg)
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
         }
     ) { innerPadding ->
@@ -141,8 +143,11 @@ fun PackDetailScreen(
                 item(span = { GridItemSpan(maxLineSpan) }, key = "pack_hero") {
                     Card(
                         shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = CarbonSurface),
-                        border = BorderStroke(1.dp, OutlineCarbon)
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isMasterPack) CyberGold.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                        )
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -156,11 +161,11 @@ fun PackDetailScreen(
                             Text(
                                 text = pack.description,
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (pack.isVoiced) {
-                                    FeatureBadge("VOICED", CyberGold, Icons.AutoMirrored.Filled.VolumeUp)
+                                    FeatureBadge("AUDIO SFX", CyberGold, Icons.AutoMirrored.Filled.VolumeUp)
                                 }
                                 if (pack.isAnimated) {
                                     FeatureBadge("INTERACTIVE FX", HyperMagenta, Icons.Default.Bolt)
@@ -189,7 +194,11 @@ fun PackDetailScreen(
                                     Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = if (pack.isAddedToWhatsApp) "Added to WhatsApp" else "Add to WhatsApp",
+                                        text = when {
+                                            isMasterPack && totalMasterVolumes > 1 -> "Add Part 1 to WhatsApp"
+                                            pack.isAddedToWhatsApp -> "Added to WhatsApp"
+                                            else -> "Add to WhatsApp"
+                                        },
                                         style = MaterialTheme.typography.labelLarge
                                     )
                                 }
@@ -203,10 +212,10 @@ fun PackDetailScreen(
                                     shape = RoundedCornerShape(14.dp),
                                     border = BorderStroke(
                                         1.dp,
-                                        if (pack.isDownloadedOffline) ElectricCyan else OutlineCarbon
+                                        if (pack.isDownloadedOffline) ElectricCyan else MaterialTheme.colorScheme.outline
                                     ),
                                     colors = ButtonDefaults.outlinedButtonColors(
-                                        contentColor = if (pack.isDownloadedOffline) ElectricCyan else Color.White
+                                        contentColor = if (pack.isDownloadedOffline) ElectricCyan else MaterialTheme.colorScheme.onSurface
                                     )
                                 ) {
                                     if (downloadProgress != null) {
@@ -228,13 +237,66 @@ fun PackDetailScreen(
                                 }
                             }
 
+                            // Multi-Part WhatsApp Export for All Stickers Mega Pack (>30 stickers)
+                            if (isMasterPack && totalMasterVolumes > 1) {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("master_pack_volumes_card"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.55f))
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Add All ${stickers.size} Stickers to WhatsApp ($totalMasterVolumes Parts)",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = WhatsAppEmerald
+                                        )
+                                        Text(
+                                            text = "WhatsApp allows up to 30 stickers per pack. Tap each part below to add every sticker in the app!",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items((1..totalMasterVolumes).toList()) { vol ->
+                                                val start = (vol - 1) * 30 + 1
+                                                val end = minOf(vol * 30, stickers.size)
+                                                Button(
+                                                    onClick = { onAddMasterVolumeToWhatsApp(vol) },
+                                                    modifier = Modifier.testTag("master_vol_btn_$vol"),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = WhatsAppEmerald,
+                                                        contentColor = Color(0xFF04210F)
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(
+                                                        text = "Part $vol ($start–$end)",
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             // Online Shareable WhatsApp Pack Link Panel
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("pack_online_link_card"),
                                 shape = RoundedCornerShape(14.dp),
-                                color = ElevatedCarbon,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
                                 border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.4f))
                             ) {
                                 Column(

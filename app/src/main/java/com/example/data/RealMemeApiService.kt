@@ -117,7 +117,7 @@ class RealMemeApiService {
                     async {
                         if (forceBypassCooldown || !ResilientApiManager.shouldSkipDueToCooldown("dog_ceo_pets")) {
                             val start = System.currentTimeMillis()
-                            val fetched = fetchCuteDogsLive(limit = 10)
+                            val fetched = fetchCuteDogsLive(limit = 8)
                             if (fetched.isNotEmpty()) {
                                 ResilientApiManager.recordSuccess("dog_ceo_pets", System.currentTimeMillis() - start)
                                 fetched
@@ -126,27 +126,15 @@ class RealMemeApiService {
                                 emptyList()
                             }
                         } else emptyList()
-                    },
-                    async {
-                        if (forceBypassCooldown || !ResilientApiManager.shouldSkipDueToCooldown("animated_gif_store")) {
-                            val start = System.currentTimeMillis()
-                            val fetched = fetchAnimatedInternetStickers(limitPerMood = 3)
-                            if (fetched.isNotEmpty()) {
-                                ResilientApiManager.recordSuccess("animated_gif_store", System.currentTimeMillis() - start)
-                                fetched
-                            } else {
-                                ResilientApiManager.recordFailure("animated_gif_store", "Animated store timeout")
-                                emptyList()
-                            }
-                        } else emptyList()
                     }
                 )
                 jobs.awaitAll()
             }
 
-            // Shuffle each live source bucket slightly so every app open and Refresh tap surfaces fresh memes & stickers first
+            // Keep ONLY fast-loading static image URLs (.webp/.png/.jpg/.jpeg) so Coil never stalls or fails on heavy GIFs
             val interleaved = mutableListOf<RealInternetMeme>()
             val nonEmptyBuckets = allResults
+                .map { bucket -> bucket.filter { isFastStaticImageUrl(it.imageUrl) } }
                 .filter { it.isNotEmpty() }
                 .map { it.shuffled() }
                 .shuffled()
@@ -168,6 +156,8 @@ class RealMemeApiService {
 
             interleaved.distinctBy { it.imageUrl }
         }
+
+    fun getInstantStarterMemes(): List<RealInternetMeme> = curatedFamousMemesBackup()
 
     suspend fun runFullApiHealthCheckAndAutoSwitch(): Int = withContext(Dispatchers.IO) {
         ResilientApiManager.resetAllCooldowns()
@@ -222,7 +212,7 @@ class RealMemeApiService {
                 async(Dispatchers.IO) {
                     val collected = mutableListOf<RealInternetMeme>()
                     runCatching {
-                        val body = httpGetString(endpoint, connectMs = 4_000, readMs = 5_500) ?: return@runCatching
+                        val body = httpGetString(endpoint, connectMs = 2_500, readMs = 3_500) ?: return@runCatching
                         val json = JSONObject(body)
                         val memesArr = json.optJSONArray("memes") ?: return@runCatching
                         for (i in 0 until memesArr.length()) {
@@ -230,7 +220,7 @@ class RealMemeApiService {
                             if (item.optBoolean("nsfw", false)) continue
                             val rawUrl = item.optString("url", "")
                             val safeUrl = SecurityUtils.validateSafeHttpsUrl(rawUrl) ?: continue
-                            if (!isSupportedImageUrl(safeUrl)) continue
+                            if (!isFastStaticImageUrl(safeUrl)) continue
 
                             val title = item.optString("title", "Viral Meme").trim().ifBlank { "Viral Meme" }.take(48)
                             val ups = item.optInt("ups", 2500).coerceAtLeast(0)
@@ -598,14 +588,14 @@ class RealMemeApiService {
         }
 
     /**
-     * Super-fast parallel bitmap downloader with bounded concurrency (default 6 simultaneous connections)
-     * so building a 12-sticker WhatsApp pack from live internet sources completes in ~1.5-3 seconds.
+     * Super-fast parallel bitmap downloader with bounded concurrency (default 10 simultaneous connections)
+     * so building a sticker pack from live internet sources completes in ~1 second.
      */
     suspend fun downloadMemeBitmapsParallel(
         memes: List<RealInternetMeme>,
-        maxConcurrency: Int = 6
+        maxConcurrency: Int = 10
     ): List<Pair<RealInternetMeme, Bitmap>> = withContext(Dispatchers.IO) {
-        val gate = Semaphore(maxConcurrency.coerceIn(2, 8))
+        val gate = Semaphore(maxConcurrency.coerceIn(2, 12))
         coroutineScope {
             memes.map { meme ->
                 async(Dispatchers.IO) {
@@ -618,37 +608,64 @@ class RealMemeApiService {
         }
     }
 
-    suspend fun downloadRawBytes(imageUrl: String, maxBytes: Int = 5 * 1024 * 1024): ByteArray? =
+    suspend fun downloadRawBytes(imageUrl: String, maxBytes: Int = 4 * 1024 * 1024): ByteArray? =
         withContext(Dispatchers.IO) {
             val safeUrl = SecurityUtils.validateSafeHttpsUrl(imageUrl) ?: return@withContext null
             if (safeUrl.isBlank()) return@withContext null
-            runCatching {
+            val startMs = System.currentTimeMillis()
+            var statusCode = 0
+            var failReason: String? = null
+            val result = runCatching {
                 val conn = (URL(safeUrl).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 6_000
-                    readTimeout = 9_000
+                    connectTimeout = 3_500
+                    readTimeout = 5_000
                     instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "SigmaOGStickers/3.0")
+                    setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
+                    )
+                    setRequestProperty("Accept", "image/webp,image/png,image/jpeg,image/*,*/*;q=0.8")
                 }
                 try {
-                    if (conn.responseCode in 200..299) {
+                    statusCode = conn.responseCode
+                    if (statusCode in 200..299) {
                         val out = java.io.ByteArrayOutputStream()
-                        val buf = ByteArray(8192)
+                        val buf = ByteArray(16384)
                         var total = 0
                         conn.inputStream.use { input ->
                             while (true) {
                                 val read = input.read(buf)
                                 if (read <= 0) break
                                 total += read
-                                if (total > maxBytes) return@withContext null
+                                if (total > maxBytes) {
+                                    failReason = "Exceeded max size"
+                                    return@runCatching null
+                                }
                                 out.write(buf, 0, read)
                             }
                         }
                         out.toByteArray().takeIf { it.isNotEmpty() }
-                    } else null
+                    } else {
+                        failReason = "HTTP $statusCode"
+                        null
+                    }
                 } finally {
                     conn.disconnect()
                 }
+            }.onFailure { err ->
+                failReason = err.localizedMessage ?: err.javaClass.simpleName
             }.getOrNull()
+
+            DownloadPerformanceMonitor.recordAttempt(
+                sourceTag = "Live Sticker Download",
+                url = safeUrl,
+                latencyMs = System.currentTimeMillis() - startMs,
+                succeeded = result != null,
+                httpCode = statusCode,
+                bytes = result?.size?.toLong() ?: 0L,
+                errorMessage = if (result != null) null else failReason
+            )
+            result
         }
 
     suspend fun downloadMemeBitmap(imageUrl: String): Bitmap? = withContext(Dispatchers.IO) {
@@ -661,7 +678,7 @@ class RealMemeApiService {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             var sampleSize = 1
             val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
-            while (maxDim > 0 && maxDim / sampleSize > 768) {
+            while (maxDim > 0 && maxDim / sampleSize > 512) {
                 sampleSize *= 2
             }
             val decodeOpts = BitmapFactory.Options().apply {
@@ -670,6 +687,15 @@ class RealMemeApiService {
             }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
         }.getOrNull()
+    }
+
+    private fun isFastStaticImageUrl(url: String): Boolean {
+        val clean = url.substringBefore("?").lowercase()
+        if (clean.endsWith(".gif") || clean.endsWith(".gifv") || clean.endsWith(".mp4")) return false
+        return clean.endsWith(".webp") ||
+            clean.endsWith(".png") ||
+            clean.endsWith(".jpg") ||
+            clean.endsWith(".jpeg")
     }
 
     private fun isSupportedImageUrl(url: String): Boolean {
@@ -683,20 +709,46 @@ class RealMemeApiService {
 
     private fun httpGetString(
         urlString: String,
-        connectMs: Int = 4_500,
-        readMs: Int = 6_000
+        connectMs: Int = 2_500,
+        readMs: Int = 3_500
     ): String? {
+        val startMs = System.currentTimeMillis()
+        var code = 0
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = connectMs
             readTimeout = readMs
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "SigmaOGStickers/3.0 (Android)")
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
+            )
         }
         return try {
-            if (conn.responseCode in 200..299) {
+            code = conn.responseCode
+            val text = if (code in 200..299) {
                 conn.inputStream.bufferedReader().use { it.readText() }
             } else null
+            DownloadPerformanceMonitor.recordAttempt(
+                sourceTag = "Live Feed API",
+                url = urlString,
+                latencyMs = System.currentTimeMillis() - startMs,
+                succeeded = text != null,
+                httpCode = code,
+                bytes = text?.length?.toLong() ?: 0L,
+                errorMessage = if (text != null) null else "HTTP $code"
+            )
+            text
+        } catch (e: Exception) {
+            DownloadPerformanceMonitor.recordAttempt(
+                sourceTag = "Live Feed API",
+                url = urlString,
+                latencyMs = System.currentTimeMillis() - startMs,
+                succeeded = false,
+                httpCode = code,
+                errorMessage = e.localizedMessage ?: e.javaClass.simpleName
+            )
+            throw e
         } finally {
             conn.disconnect()
         }

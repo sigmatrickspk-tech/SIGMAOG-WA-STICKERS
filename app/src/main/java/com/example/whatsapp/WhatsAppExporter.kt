@@ -159,6 +159,33 @@ object WhatsAppExporter {
         return WhatsAppPreparedExport.Ready(intent = intent, targetPackage = targetPkg)
     }
 
+    /**
+     * Prepares a 30-sticker WhatsApp export volume (1-indexed) for large packs such as
+     * All Stickers Mega Pack (`pack_all_stickers_master__vol_1`, `__vol_2`, ...).
+     */
+    fun prepareMasterPackVolumeExport(
+        context: Context,
+        pack: PackWithStickers,
+        volumeIndex: Int
+    ): WhatsAppPreparedExport {
+        val safeVol = volumeIndex.coerceAtLeast(1)
+        val slice = pack.publishedStickers.drop((safeVol - 1) * 30).take(30)
+        if (slice.size < 3) {
+            return WhatsAppPreparedExport.NeedMoreStickers(slice.size)
+        }
+        val packages = findInstalledWhatsAppPackages(context)
+        val targetPkg = if (packages.size == 1) packages.first() else null
+        val intent = Intent(ACTION_ENABLE_STICKER_PACK).apply {
+            putExtra(EXTRA_STICKER_PACK_ID, "${pack.pack.id}__vol_$safeVol")
+            putExtra(EXTRA_STICKER_PACK_AUTHORITY, StickerContentProvider.AUTHORITY)
+            putExtra(EXTRA_STICKER_PACK_NAME, "${pack.pack.name} (Part $safeVol)")
+            if (!targetPkg.isNullOrBlank()) {
+                setPackage(targetPkg)
+            }
+        }
+        return WhatsAppPreparedExport.Ready(intent = intent, targetPackage = targetPkg)
+    }
+
     fun exportPackToWhatsApp(context: Context, pack: PackWithStickers): WhatsAppExportResult {
         return when (val prepared = preparePackExport(context, pack)) {
             is WhatsAppPreparedExport.NeedMoreStickers ->

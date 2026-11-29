@@ -21,7 +21,19 @@ enum class StickerAnimationStyle(val displayName: String, val badgeText: String)
     }
 }
 
+enum class AppThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark");
+
+    companion object {
+        fun fromString(raw: String): AppThemeMode =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: SYSTEM
+    }
+}
+
 enum class StickerCutoutShape(val label: String) {
+    CLEAN_BORDERLESS("Clean (No Border)"),
     ROUNDED_BADGE("Sticker Badge"),
     CIRCLE("Circle Cut"),
     SQUIRCLE("Squircle"),
@@ -30,25 +42,37 @@ enum class StickerCutoutShape(val label: String) {
 }
 
 enum class StickerAiStyle(val label: String, val promptDirective: String) {
-    DESI_COMIC(
-        "Desi Comic",
-        "vibrant Indian Pakistani pop-art comic vinyl sticker, bold thick white die-cut sticker border, expressive caricature, halftone burst, dark background"
-    ),
-    NEON_3D(
-        "Neon 3D",
-        "glossy 3D stylized vinyl sticker with neon emerald and cyber gold rim lighting, thick crisp white die-cut sticker outline, centered subject"
+    CARTOON_3D(
+        "3D Cartoon",
+        "Pixar and Disney style expressive 3D cartoon character sticker, smooth cel shading, big lively eyes, vibrant colors, clean isolated transparent silhouette without square frame"
     ),
     CHIBI_ANIME(
         "Chibi Anime",
-        "cute expressive anime chibi reaction sticker, sparkling eyes, dynamic comic action lines, thick white die-cut sticker outline"
+        "cute expressive anime chibi reaction sticker, crisp dark ink outlines, sparkling eyes, dynamic manga shading, clean isolated silhouette"
+    ),
+    DESI_COMIC(
+        "Desi Comic",
+        "vibrant Indian Pakistani pop-art comic illustration sticker, expressive caricature, bold comic ink outlines, punchy bright colors, clean isolated subject"
+    ),
+    NEON_3D(
+        "Neon 3D",
+        "glossy 3D stylized vinyl sticker with neon emerald and cyber gold rim lighting, centered subject, clean isolated background"
+    ),
+    PIXEL_ART(
+        "Pixel Art",
+        "crisp retro 16-bit pixel art cartoon game sprite sticker, vivid arcade palette, clean isolated edges"
+    ),
+    WATERCOLOR(
+        "Watercolor",
+        "dreamy hand-painted gouache and watercolor storybook illustration sticker, crisp contour, expressive charm, clean isolated subject"
     ),
     RETRO_BOLLY(
         "Retro Filmi",
-        "colorful vintage South Asian hand-painted truck art and retro filmi poster sticker style, bold thick white vinyl outline"
+        "colorful vintage South Asian hand-painted truck art and retro filmi poster illustration sticker, bold ink lines"
     ),
     SIGMA_MINIMAL(
         "Sigma Bold",
-        "sleek high-contrast streetwear reaction sticker with pixelated cool shades, electric emerald glow, crisp thick white die-cut sticker border"
+        "sleek high-contrast streetwear reaction illustration with cool shades, electric emerald accents, crisp bold vector lines"
     )
 }
 

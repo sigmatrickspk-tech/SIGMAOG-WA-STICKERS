@@ -79,11 +79,10 @@ import com.example.data.PackWithStickers
 import com.example.data.SeedPacksCatalog
 import com.example.data.StickerAnimationStyle
 import com.example.data.StickerEntity
+import com.example.data.StickerRepository
 import com.example.ui.theme.CyberGold
 import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.ElevatedCarbon
 import com.example.ui.theme.HyperMagenta
-import com.example.ui.theme.OutlineCarbon
 import com.example.ui.theme.WhatsAppEmerald
 import kotlinx.coroutines.delay
 import java.io.File
@@ -166,7 +165,7 @@ fun StickerThumbnailTile(
     val fallbackResId = remember(sticker.bgDrawableName) {
         resolveStickerDrawableResId(sticker.bgDrawableName)
     }
-    val existingFile = remember(sticker.imagePath) {
+    val existingFile = remember(sticker.id, sticker.imagePath) {
         sticker.imagePath.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
     }
 
@@ -179,16 +178,16 @@ fun StickerThumbnailTile(
                 translationY = tapOffsetY
                 rotationZ = tapRotation
             }
-            .clip(RoundedCornerShape(16.dp))
-            .background(ElevatedCarbon)
-            .border(
-                width = if (isPlayingVoice) 2.dp else 1.dp,
-                color = when {
-                    isPlayingVoice -> CyberGold
-                    animStyle == StickerAnimationStyle.NEON_GLOW -> WhatsAppEmerald.copy(alpha = 0.6f)
-                    else -> OutlineCarbon
-                },
-                shape = RoundedCornerShape(16.dp)
+            .then(
+                if (isPlayingVoice) {
+                    Modifier.border(
+                        width = 2.dp,
+                        color = CyberGold,
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                } else {
+                    Modifier
+                }
             )
             .clickable {
                 tapPulseCount++
@@ -200,20 +199,16 @@ fun StickerThumbnailTile(
         AsyncImage(
             model = ImageRequest.Builder(context)
                 .data(existingFile ?: fallbackResId)
-                .placeholder(fallbackResId)
-                .error(fallbackResId)
-                .fallback(fallbackResId)
-                .size(256)
+                .size(220)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
-                .crossfade(120)
+                .crossfade(false)
                 .build(),
             contentDescription = sticker.captionTop.ifBlank { "Sticker" },
-            contentScale = if (existingFile != null) ContentScale.Fit else ContentScale.Crop,
+            contentScale = ContentScale.Fit,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(if (existingFile != null) 3.dp else 0.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .padding(2.dp)
         )
 
         if (onToggleFavorite != null) {
@@ -273,6 +268,7 @@ fun StickerPackCard(
     onCopyPackLink: (() -> Unit)? = null
 ) {
     val pack = packWithStickers.pack
+    val isMasterPack = pack.id == StickerRepository.ALL_STICKERS_MASTER_PACK_ID
     val previewStickers = remember(packWithStickers) { packWithStickers.orderedStickers.take(4) }
 
     Card(
@@ -283,10 +279,14 @@ fun StickerPackCard(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(
-            width = 1.dp,
-            color = if (pack.isTrending) WhatsAppEmerald.copy(alpha = 0.35f) else OutlineCarbon
+            width = if (isMasterPack) 1.5.dp else 1.dp,
+            color = when {
+                isMasterPack -> CyberGold.copy(alpha = 0.7f)
+                pack.isTrending -> WhatsAppEmerald.copy(alpha = 0.4f)
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+            }
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
     ) {
         Column(
             modifier = Modifier
@@ -362,16 +362,23 @@ fun StickerPackCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (isMasterPack) {
+                    FeatureBadge(
+                        text = "ALL STICKERS AUTO-SYNC",
+                        color = CyberGold,
+                        icon = Icons.Default.AutoAwesome
+                    )
+                }
                 if (pack.isVoiced) {
                     FeatureBadge(
-                        text = "REAL SFX + VOICE",
+                        text = "AUDIO SFX",
                         color = CyberGold,
                         icon = Icons.AutoMirrored.Filled.VolumeUp
                     )
                 }
                 if (pack.isAnimated) {
                     FeatureBadge(
-                        text = "LIVE ANIMATED",
+                        text = "ANIMATED",
                         color = HyperMagenta,
                         icon = Icons.Default.Bolt
                     )
@@ -407,15 +414,15 @@ fun StickerPackCard(
                             modifier = Modifier
                                 .weight(1f)
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(ElevatedCarbon.copy(alpha = 0.4f)),
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.AutoAwesome,
                                 contentDescription = null,
-                                tint = OutlineCarbon,
-                                modifier = Modifier.size(20.dp)
+                                tint = MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -461,7 +468,7 @@ fun StickerPackCard(
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (pack.isDownloadedOffline) ElectricCyan.copy(alpha = 0.6f) else OutlineCarbon
+                        if (pack.isDownloadedOffline) ElectricCyan.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
                     ),
                     colors = ButtonDefaults.outlinedButtonColors(
                         contentColor = if (pack.isDownloadedOffline) ElectricCyan else MaterialTheme.colorScheme.onSurface

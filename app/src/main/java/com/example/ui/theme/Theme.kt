@@ -44,12 +44,17 @@ private val SigmaLightColorScheme = lightColorScheme(
     onSecondaryContainer = Color(0xFF3A2400),
     tertiary = HyperMagenta,
     onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFFFD9E7),
+    onTertiaryContainer = Color(0xFF4A0823),
     background = LightBg,
     onBackground = DarkInk,
     surface = LightSurface,
     onSurface = DarkInk,
     surfaceVariant = LightSurfaceVariant,
-    onSurfaceVariant = Color(0xFF475569)
+    onSurfaceVariant = Color(0xFF475569),
+    outline = Color(0xFFCBD5E1),
+    error = Color(0xFFDC2626),
+    onError = Color.White
 )
 
 val SigmaShapes = Shapes(

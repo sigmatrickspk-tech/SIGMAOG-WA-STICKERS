@@ -141,8 +141,49 @@ fun Context.findActivity(): Activity? {
     return null
 }
 
+/**
+ * Synchronous persistent login session store so users never have to re-login repeatedly after
+ * signing in once, and fresh preview/emulator launches stay signed in automatically unless
+ * the user explicitly taps Sign Out.
+ */
+object PersistentSessionStore {
+    private const val PREFS_NAME = "sigmaog_persistent_session_v1"
+    private const val KEY_UID = "saved_uid"
+    private const val KEY_EMAIL = "saved_email"
+    private const val KEY_DISPLAY_NAME = "saved_display_name"
+    private const val KEY_EXPLICIT_SIGNOUT = "explicit_sign_out"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun isExplicitlySignedOut(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_EXPLICIT_SIGNOUT, false)
+
+    fun getSavedUid(context: Context): String? =
+        prefs(context).getString(KEY_UID, null)?.takeIf { it.isNotBlank() }
+
+    fun saveSignedInSession(context: Context, uid: String, email: String = "", displayName: String = "") {
+        prefs(context).edit()
+            .putString(KEY_UID, uid)
+            .putString(KEY_EMAIL, email)
+            .putString(KEY_DISPLAY_NAME, displayName)
+            .putBoolean(KEY_EXPLICIT_SIGNOUT, false)
+            .apply()
+    }
+
+    fun markExplicitlySignedOut(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_UID)
+            .putBoolean(KEY_EXPLICIT_SIGNOUT, true)
+            .apply()
+    }
+}
+
 suspend fun signOutGoogleAndFirebase(context: Context) {
     withContext(NonCancellable) {
+        runCatching {
+            PersistentSessionStore.markExplicitlySignedOut(context)
+        }
         runCatching {
             PreferencesManager(context.applicationContext).clearActiveLocalUserSession()
         }.onFailure { Log.w(TAG, "Local email session clear failed", it) }
@@ -160,17 +201,12 @@ private suspend fun signInWithGoogleCredentialManager(
     activity: Activity,
     silentAuto: Boolean
 ): Result<Unit> {
+    val auth = FirebaseAuth.getInstance()
     val serverClientId = runCatching {
         activity.getString(R.string.default_web_client_id)
     }.getOrDefault("").trim()
-
-    if (serverClientId.isBlank() || serverClientId.contains("cibuildplaceholder", ignoreCase = true)) {
-        return Result.failure(
-            IllegalStateException(
-                "Google Sign-In requires Firebase credentials in this APK build. Use Email & Password + CAPTCHA below to sign in instantly!"
-            )
-        )
-    }
+    val hasValidClientId = serverClientId.isNotBlank() &&
+        !serverClientId.contains("cibuildplaceholder", ignoreCase = true)
 
     val credentialManager = CredentialManager.create(activity)
 
@@ -185,7 +221,7 @@ private suspend fun signInWithGoogleCredentialManager(
         ) {
             val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
             val firebaseCred = GoogleAuthProvider.getCredential(googleIdToken, null)
-            FirebaseAuth.getInstance().signInWithCredential(firebaseCred).await()
+            auth.signInWithCredential(firebaseCred).await()
             Result.success(Unit)
         } else {
             Result.failure(IllegalStateException("Unsupported credential type returned."))
@@ -193,6 +229,7 @@ private suspend fun signInWithGoogleCredentialManager(
     }
 
     if (silentAuto) {
+        if (!hasValidClientId) return Result.failure(NoCredentialException())
         return try {
             val silentOption = GetGoogleIdOption.Builder()
                 .setFilterByAuthorizedAccounts(true)
@@ -207,55 +244,59 @@ private suspend fun signInWithGoogleCredentialManager(
         }
     }
 
-    // Interactive Step 1: Official Jetpack Credential Manager Sign-In with Google button flow
-    var lastError: Exception? = null
-    try {
-        val signInOption = GetSignInWithGoogleOption.Builder(serverClientId).build()
-        return attemptCredentialOption(signInOption)
-    } catch (e: GetCredentialCancellationException) {
-        Log.w(TAG, "User cancelled Google Sign-In", e)
-        return Result.failure(e)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Log.w(TAG, "GetSignInWithGoogleOption failed, retrying with GetGoogleIdOption", e)
-        lastError = e
+    // Check if a previous browser OAuth redirect already completed
+    runCatching {
+        auth.pendingAuthResult?.await()
+    }.onSuccess { pending ->
+        if (pending?.user != null || auth.currentUser != null) {
+            return Result.success(Unit)
+        }
     }
 
-    // Interactive Step 2: Retry with GetGoogleIdOption(filterByAuthorizedAccounts = false)
-    // Fixes ColorOS/Realme/Oppo/MIUI devices where GetSignInWithGoogleOption throws NoCredentialException
-    try {
-        val googleIdOption = GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(false)
-            .setServerClientId(serverClientId)
-            .setAutoSelectEnabled(false)
-            .build()
-        return attemptCredentialOption(googleIdOption)
-    } catch (e: GetCredentialCancellationException) {
-        Log.w(TAG, "User cancelled Google ID Sign-In", e)
-        return Result.failure(e)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Log.w(TAG, "GetGoogleIdOption failed, falling back to Firebase Google OAuth browser flow", e)
-        lastError = e
+    // Interactive Step 1 & 2: Native Google Sign-In via Jetpack Credential Manager (when client ID is configured)
+    if (hasValidClientId) {
+        try {
+            val signInOption = GetSignInWithGoogleOption.Builder(serverClientId).build()
+            return attemptCredentialOption(signInOption)
+        } catch (e: GetCredentialCancellationException) {
+            Log.w(TAG, "User cancelled Google Sign-In", e)
+            return Result.failure(e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "GetSignInWithGoogleOption failed (${e.javaClass.simpleName}): ${e.message}")
+        }
+
+        try {
+            val googleIdOption = GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(false)
+                .setServerClientId(serverClientId)
+                .setAutoSelectEnabled(false)
+                .build()
+            return attemptCredentialOption(googleIdOption)
+        } catch (e: GetCredentialCancellationException) {
+            Log.w(TAG, "User cancelled Google ID Sign-In", e)
+            return Result.failure(e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "GetGoogleIdOption failed (${e.javaClass.simpleName}), launching Firebase Google OAuth browser flow: ${e.message}")
+        }
     }
 
     // Interactive Step 3: Official Firebase Auth Google OAuth browser flow (Chrome Custom Tab)
-    // Works on real Android devices even when OEM Credential Manager or SHA-1 Play Services rejects native sheet
+    // Works reliably on all devices & custom-signed APKs even when Play Services SHA-1 blocks Credential Manager!
     return try {
         val provider = OAuthProvider.newBuilder("google.com")
             .addCustomParameter("prompt", "select_account")
             .build()
-        FirebaseAuth.getInstance()
-            .startActivityForSignInWithProvider(activity, provider)
-            .await()
+        auth.startActivityForSignInWithProvider(activity, provider).await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.e(TAG, "Firebase Google OAuth fallback failed", e)
-        Result.failure(lastError ?: e)
+        Log.e(TAG, "Firebase Google OAuth fallback failed: ${e.message}", e)
+        Result.failure(e)
     }
 }
 
@@ -414,12 +455,23 @@ fun AuthScreen(
         )
     }
 
-    // Defer silent Google auto-sign-in until after MainActivity finishes its initial SurfaceSyncGroup frame
+    // Complete any pending Firebase OAuth browser sign-in result immediately on launch/resume,
+    // then attempt silent Google auto-sign-in after initial frame
     LaunchedEffect(activity) {
-        if (activity != null && FirebaseAuth.getInstance().currentUser == null) {
+        val auth = FirebaseAuth.getInstance()
+        val pendingTask = auth.pendingAuthResult
+        if (pendingTask != null) {
+            isGoogleLoading = true
+            runCatching { pendingTask.await() }
+                .onFailure { err ->
+                    Log.w(TAG, "Pending OAuth sign-in result error: ${err.message}")
+                }
+            isGoogleLoading = false
+        }
+        if (activity != null && auth.currentUser == null) {
             withFrameNanos { }
             delay(450L)
-            if (FirebaseAuth.getInstance().currentUser == null) {
+            if (auth.currentUser == null) {
                 isGoogleLoading = true
                 val result = signInWithGoogleCredentialManager(activity, silentAuto = true)
                 isGoogleLoading = false
@@ -437,7 +489,11 @@ fun AuthScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF0A141A), ObsidianBg, Color(0xFF070A10))
+                    colors = listOf(
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        MaterialTheme.colorScheme.background
+                    )
                 )
             )
             .safeDrawingPadding()
@@ -451,7 +507,7 @@ fun AuthScreen(
                 .fillMaxWidth()
                 .widthIn(max = 460.dp),
             shape = RoundedCornerShape(28.dp),
-            color = CarbonSurface,
+            color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.45f)),
             tonalElevation = 8.dp
         ) {
@@ -464,7 +520,7 @@ fun AuthScreen(
                     modifier = Modifier
                         .size(80.dp)
                         .clip(RoundedCornerShape(22.dp))
-                        .background(ElevatedCarbon)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     AsyncImage(
                         model = ImageRequest.Builder(context)
@@ -485,11 +541,11 @@ fun AuthScreen(
                     Text(
                         text = "SigmaOG WA Stickers",
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Real Memes • Real SFX Audio • 1-Click WhatsApp Packs",
+                        text = "Online Sticker Packs • Avatar Studio • 1-Click WhatsApp Export",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -585,8 +641,8 @@ fun AuthScreen(
                             colors = SegmentedButtonDefaults.colors(
                                 activeContainerColor = CyberGold,
                                 activeContentColor = Color(0xFF1A1200),
-                                inactiveContainerColor = ElevatedCarbon,
-                                inactiveContentColor = Color.White
+                                inactiveContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                inactiveContentColor = MaterialTheme.colorScheme.onSurface
                             )
                         ) {
                             Text(label, style = MaterialTheme.typography.labelMedium)
@@ -740,7 +796,7 @@ fun AuthScreen(
                             Text(
                                 text = "Remember Me",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = "Save for keyboard autofill",

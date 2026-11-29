@@ -74,14 +74,17 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import com.example.data.AppThemeMode
 import com.example.ui.auth.DirectSupportContactCard
-import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CyberGold
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.ElevatedCarbon
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.OutlineCarbon
 import com.example.ui.theme.WhatsAppEmerald
 
 private data class SettingsFaqEntry(
@@ -120,6 +123,8 @@ fun SettingsScreen(
     authProvider: String,
     openTicketsCount: Int,
     appVersionName: String,
+    appThemeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    onSelectAppThemeMode: (AppThemeMode) -> Unit = {},
     onUpdateUsername: (newUsername: String, onComplete: (Boolean, String) -> Unit) -> Unit,
     onChangePassword: (currentPw: String, newPw: String, confirmPw: String, onComplete: (Boolean, String) -> Unit) -> Unit,
     onSendPasswordResetEmail: (onComplete: (Boolean, String) -> Unit) -> Unit,
@@ -149,7 +154,7 @@ fun SettingsScreen(
     if (showSignOutDialog) {
         AlertDialog(
             onDismissRequest = { showSignOutDialog = false },
-            containerColor = CarbonSurface,
+            containerColor = MaterialTheme.colorScheme.surface,
             icon = {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Logout,
@@ -157,7 +162,7 @@ fun SettingsScreen(
                     tint = DangerRed
                 )
             },
-            title = { Text("Sign Out of SigmaOG?", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = { Text("Sign Out of SigmaOG?", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
                     text = "You will be signed out of ${currentEmail.ifBlank { "your account" }} and returned to the Login screen. Your saved packs remain ready when you sign back in.",
@@ -188,7 +193,7 @@ fun SettingsScreen(
     }
 
     Scaffold(
-        containerColor = ObsidianBg,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = {
@@ -202,7 +207,7 @@ fun SettingsScreen(
                             tint = WhatsAppEmerald,
                             modifier = Modifier.size(22.dp)
                         )
-                        Text("Settings & Support", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("Settings & Support", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold)
                     }
                 },
                 navigationIcon = {
@@ -213,11 +218,11 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
-                            tint = Color.White
+                            tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = ObsidianBg)
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
         }
     ) { innerPadding ->
@@ -238,7 +243,7 @@ fun SettingsScreen(
                 item(key = "settings_account_header") {
                     Card(
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = CarbonSurface),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.45f))
                     ) {
                         Row(
@@ -269,7 +274,7 @@ fun SettingsScreen(
                                     Text(
                                         text = currentUsername.ifBlank { "SigmaOG User" },
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = Color.White,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -304,12 +309,73 @@ fun SettingsScreen(
                     }
                 }
 
+                // 1B. Appearance (Light / Dark / System Mode)
+                item(key = "settings_appearance_card") {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = when (appThemeMode) {
+                                        AppThemeMode.LIGHT -> Icons.Default.LightMode
+                                        AppThemeMode.DARK -> Icons.Default.DarkMode
+                                        AppThemeMode.SYSTEM -> Icons.Default.BrightnessAuto
+                                    },
+                                    contentDescription = null,
+                                    tint = CyberGold
+                                )
+                                Column {
+                                    Text(
+                                        text = "App Appearance (Light / Dark Mode)",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Switch smoothly between Light, Dark, or System theme",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                AppThemeMode.entries.forEachIndexed { idx, mode ->
+                                    SegmentedButton(
+                                        selected = appThemeMode == mode,
+                                        onClick = { onSelectAppThemeMode(mode) },
+                                        shape = SegmentedButtonDefaults.itemShape(idx, AppThemeMode.entries.size),
+                                        modifier = Modifier.testTag("theme_mode_${mode.name.lowercase()}"),
+                                        colors = SegmentedButtonDefaults.colors(
+                                            activeContainerColor = WhatsAppEmerald,
+                                            activeContentColor = Color(0xFF04210F),
+                                            inactiveContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                            inactiveContentColor = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    ) {
+                                        Text(mode.label, style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // 2. Set / Update Username Card
                 item(key = "settings_username_card") {
                     Card(
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = CarbonSurface),
-                        border = BorderStroke(1.dp, OutlineCarbon)
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
                     ) {
                         Column(
                             modifier = Modifier
@@ -326,7 +392,7 @@ fun SettingsScreen(
                                     Text(
                                         text = "Set Your Username",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = Color.White
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
                                         text = "Shown on your profile, custom packs & support tickets",
@@ -387,7 +453,7 @@ fun SettingsScreen(
                 item(key = "settings_change_password_card") {
                     Card(
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = CarbonSurface),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.4f))
                     ) {
                         Column(
@@ -405,7 +471,7 @@ fun SettingsScreen(
                                     Text(
                                         text = "Change Login Password",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = Color.White
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
                                         text = if (authProvider == "Google") {
@@ -554,7 +620,7 @@ fun SettingsScreen(
                 item(key = "settings_customer_support_card") {
                     Card(
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = CarbonSurface),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.45f))
                     ) {
                         Column(
@@ -578,7 +644,7 @@ fun SettingsScreen(
                                         Text(
                                             text = "Customer Support Tickets",
                                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = Color.White
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
                                             text = "Submit issues with screenshots & track live Admin replies",
@@ -626,8 +692,8 @@ fun SettingsScreen(
                 item(key = "settings_faq_section") {
                     Card(
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = CarbonSurface),
-                        border = BorderStroke(1.dp, OutlineCarbon)
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
                     ) {
                         Column(
                             modifier = Modifier
@@ -643,7 +709,7 @@ fun SettingsScreen(
                                 Text(
                                     text = "Frequently Asked Questions (FAQ)",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
 
@@ -651,10 +717,10 @@ fun SettingsScreen(
                                 val expanded = expandedFaqIndex == idx
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
-                                    color = ElevatedCarbon,
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
                                     border = BorderStroke(
                                         1.dp,
-                                        if (expanded) WhatsAppEmerald.copy(alpha = 0.5f) else OutlineCarbon
+                                        if (expanded) WhatsAppEmerald.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -675,7 +741,7 @@ fun SettingsScreen(
                                             Text(
                                                 text = faq.question,
                                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = Color.White,
+                                                color = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.weight(1f)
                                             )
                                             Icon(
@@ -702,7 +768,7 @@ fun SettingsScreen(
                 item(key = "settings_sign_out_card") {
                     Card(
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = CarbonSurface),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.45f))
                     ) {
                         Column(
@@ -714,7 +780,7 @@ fun SettingsScreen(
                             Text(
                                 text = "Account Session",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = "You stay signed in automatically across app restarts until you choose Sign Out below.",

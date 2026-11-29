@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,13 +29,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Preview
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Visibility
@@ -75,19 +84,25 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.audio.MemeSoundEffect
 import com.example.data.ApiEndpointHealth
 import com.example.data.ApiFailoverSummary
@@ -96,9 +111,11 @@ import com.example.data.AppUpdateInfo
 import com.example.data.BannerNetworkType
 import com.example.data.SeedPacksCatalog
 import com.example.data.StickerAnimationStyle
+import com.example.data.StickerRepository
 import com.example.data.SupportTicketEntity
 import com.example.data.TicketStatus
 import com.example.firebase.CloudAppReleaseConfig
+import com.example.ui.AdminLinkPreviewState
 import com.example.ui.AdminViewModel
 import com.example.ui.CloudSyncState
 import androidx.compose.material.icons.filled.Block
@@ -154,6 +171,10 @@ fun AdminPanelScreen(
     val isRunningAutoJob by adminViewModel.isRunningAutoJob.collectAsStateWithLifecycle()
     val adminEmail by adminViewModel.adminEmail.collectAsStateWithLifecycle()
     val statusMessage by adminViewModel.statusMessage.collectAsStateWithLifecycle()
+    val linkPreviewState by adminViewModel.linkPreviewState.collectAsStateWithLifecycle()
+    val isPublishingLinkPack by adminViewModel.isPublishingLinkPack.collectAsStateWithLifecycle()
+    val isUploadingPhotos by adminViewModel.isUploadingPhotos.collectAsStateWithLifecycle()
+    val downloadPerfSnapshot by adminViewModel.downloadPerfSnapshot.collectAsStateWithLifecycle()
 
     // Automatically trigger Admin Session Out whenever the app is closed/backgrounded or resumes past the idle limit
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -280,13 +301,13 @@ fun AdminPanelScreen(
     }
 
     Scaffold(
-        containerColor = ObsidianBg,
+        containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = {
             SnackbarHost(hostState = snackbarHostState) { data ->
                 Snackbar(
                     snackbarData = data,
-                    containerColor = ElevatedCarbon,
-                    contentColor = Color.White,
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     actionColor = WhatsAppEmerald
                 )
             }
@@ -307,7 +328,7 @@ fun AdminPanelScreen(
                             Text(
                                 text = "SigmaOG Admin Panel",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
                                 text = if (isUnlocked) {
@@ -329,7 +350,7 @@ fun AdminPanelScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Exit admin panel",
-                            tint = Color.White
+                            tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
                 },
@@ -355,7 +376,7 @@ fun AdminPanelScreen(
                         }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = ObsidianBg)
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
         }
     ) { innerPadding ->
@@ -396,10 +417,10 @@ fun AdminPanelScreen(
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(14.dp),
-                            color = CarbonSurface,
+                            color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(
                                 1.dp,
-                                if (isAdminVerified) WhatsAppEmerald.copy(alpha = 0.4f) else OutlineCarbon
+                                if (isAdminVerified) WhatsAppEmerald.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant
                             )
                         ) {
                             Row(
@@ -425,7 +446,7 @@ fun AdminPanelScreen(
                                                 "Signed in: ${adminEmail.ifBlank { "Google Account" }}"
                                             },
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = Color.White
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                         val syncSub = when (val s = cloudSyncState) {
                                             CloudSyncState.Loading -> "Connecting to Firestore database..."
@@ -482,8 +503,8 @@ fun AdminPanelScreen(
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = CyberGold,
                                         selectedLabelColor = Color(0xFF1A1200),
-                                        containerColor = CarbonSurface,
-                                        labelColor = Color.White
+                                        containerColor = MaterialTheme.colorScheme.surface,
+                                        labelColor = MaterialTheme.colorScheme.onSurface
                                     )
                                 )
                             }
@@ -492,7 +513,7 @@ fun AdminPanelScreen(
 
                     when (selectedTab) {
                         0 -> {
-                            // TAB 0: STICKER MANAGEMENT LIST & LIVE / HIDE VISIBILITY TOGGLES
+                            // TAB 0: STICKER MANAGEMENT LIST, PHOTO UPLOADER & WHATSAPP LINK IMPORTER
                             item(key = "packs_admin_header") {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -503,7 +524,7 @@ fun AdminPanelScreen(
                                         Text(
                                             text = "Sticker Management List",
                                             style = MaterialTheme.typography.titleLarge,
-                                            color = Color.White
+                                            color = MaterialTheme.colorScheme.onBackground
                                         )
                                         val liveCount = allPacks.count { it.pack.isPublished }
                                         Text(
@@ -528,15 +549,49 @@ fun AdminPanelScreen(
                                 }
                             }
 
+                            // Admin Tool 1: Upload Photos Directly as Borderless Stickers
+                            item(key = "admin_photo_uploader_card") {
+                                AdminPhotoStickersUploadCard(
+                                    existingPacks = allPacks.filter { it.pack.id != StickerRepository.ALL_STICKERS_MASTER_PACK_ID },
+                                    isUploading = isUploadingPhotos,
+                                    onUploadPhotos = { uris, targetPackId, newPackName, category ->
+                                        adminViewModel.recordAdminActivity()
+                                        adminViewModel.uploadAdminPhotosAsStickers(
+                                            uris = uris,
+                                            targetPackId = targetPackId,
+                                            newPackName = newPackName,
+                                            category = category
+                                        )
+                                    }
+                                )
+                            }
+
+                            // Admin Tool 2: Import WhatsApp Sticker Share Link with Live Preview Grid
+                            item(key = "admin_wa_link_importer_card") {
+                                AdminWhatsAppLinkImporterCard(
+                                    previewState = linkPreviewState,
+                                    isPublishing = isPublishingLinkPack,
+                                    onFetchPreview = { url ->
+                                        adminViewModel.recordAdminActivity()
+                                        adminViewModel.fetchStickerLinkPreview(url)
+                                    },
+                                    onPublishPack = { title, category ->
+                                        adminViewModel.recordAdminActivity()
+                                        adminViewModel.publishScrapedLinkPack(title, category)
+                                    },
+                                    onClearPreview = adminViewModel::clearLinkPreview
+                                )
+                            }
+
                             items(allPacks, key = { "adm_pack_${it.pack.id}" }) { pws ->
                                 val pack = pws.pack
                                 val expanded = expandedPackId == pack.id
                                 Card(
                                     shape = RoundedCornerShape(18.dp),
-                                    colors = CardDefaults.cardColors(containerColor = CarbonSurface),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                     border = BorderStroke(
                                         1.dp,
-                                        if (pack.isPublished) WhatsAppEmerald.copy(alpha = 0.45f) else OutlineCarbon
+                                        if (pack.isPublished) WhatsAppEmerald.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
                                     )
                                 ) {
                                     Column(
@@ -556,7 +611,7 @@ fun AdminPanelScreen(
                                                     Text(
                                                         text = pack.name,
                                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                                        color = Color.White
+                                                        color = MaterialTheme.colorScheme.onSurface
                                                     )
                                                     Surface(
                                                         shape = RoundedCornerShape(6.dp),
@@ -765,7 +820,14 @@ fun AdminPanelScreen(
                         }
 
                         3 -> {
-                            // TAB 3: SELF-HEALING MULTI-API MONITOR, AUTO STICKER GENERATOR & LIVE UPDATE PULL
+                            // TAB 3: HIDDEN ADMIN PERFORMANCE MONITOR, SELF-HEALING MULTI-API & LIVE UPDATE PULL
+                            item(key = "admin_hidden_perf_monitor") {
+                                AdminPerformanceMonitorCard(
+                                    snapshot = downloadPerfSnapshot,
+                                    onResetMetrics = adminViewModel::resetDownloadPerformanceMetrics
+                                )
+                            }
+
                             item(key = "admin_auto_api_control_panel") {
                                 AdminAutoApiAndReleaseSection(
                                     cloudUsersCount = allManagedUsers.size.coerceAtLeast(cloudUsers.size),

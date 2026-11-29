@@ -36,118 +36,47 @@ class StickerRepository(private val context: Context) {
 
     fun observePack(packId: String): Flow<PackWithStickers?> = dao.observePackById(packId)
 
+    companion object {
+        const val ALL_STICKERS_MASTER_PACK_ID = "pack_all_stickers_master"
+        private val LEGACY_SELF_GENERATED_PACK_IDS = setOf(
+            "pack_real_desi_memes",
+            "pack_kya_bolti_public",
+            "pack_chai_vibes",
+            "pack_sigma_roast",
+            "pack_street_hype",
+            "pack_daily_greetings_chat",
+            "pack_all_emotions_emojis",
+            "pack_animated_emojis_greetings"
+        )
+    }
+
     suspend fun ensureSeeded(forceWatermarkRefresh: Boolean = false) = withContext(Dispatchers.IO) {
         // Generate real offline WAV meme sound effects once
         soundboard.ensureAllSoundEffects()
 
-        val seedData = SeedPacksCatalog.buildSeedPacks()
-        if (dao.getPackCount() == 0) {
-            for ((pack, stickers) in seedData) {
-                dao.insertPack(pack)
-                val renderedStickers = stickers.map { sticker ->
-                    val file = renderer.renderMemeStickerToWebP(
-                        sticker = sticker,
-                        isVoiced = pack.isVoiced,
-                        isAnimated = pack.isAnimated
-                    )
-                    sticker.copy(imagePath = file.absolutePath)
-                }
-                dao.insertStickers(renderedStickers)
-                val trayFile = renderer.generateTrayIcon(
-                    packId = pack.id,
-                    sourceFile = renderedStickers.firstOrNull()?.imagePath?.let { File(it) },
-                    fallbackDrawableName = pack.coverDrawableName
-                )
-                val preOffline = pack.id == "pack_real_desi_memes" || pack.id == "pack_kya_bolti_public"
-                dao.markPackDownloaded(pack.id, preOffline, trayFile.absolutePath)
-            }
-        } else {
-            // Ensure every core website/app seed pack exists even on upgraded installs
-            val existingIds = dao.getAllPacksSync().map { it.pack.id }.toSet()
-            for ((pack, stickers) in seedData) {
-                if (pack.id !in existingIds) {
-                    dao.insertPack(pack)
-                    val renderedStickers = stickers.map { sticker ->
-                        val file = renderer.renderMemeStickerToWebP(
-                            sticker = sticker,
-                            isVoiced = pack.isVoiced,
-                            isAnimated = pack.isAnimated
-                        )
-                        sticker.copy(imagePath = file.absolutePath)
-                    }
-                    dao.insertStickers(renderedStickers)
-                    val trayFile = renderer.generateTrayIcon(
-                        packId = pack.id,
-                        sourceFile = renderedStickers.firstOrNull()?.imagePath?.let { File(it) },
-                        fallbackDrawableName = pack.coverDrawableName
-                    )
-                    dao.markPackDownloaded(pack.id, true, trayFile.absolutePath)
+        // Purge legacy self-generated / AI-made seed packs AND legacy bordered live_net_vol_* packs once
+        // (keeps ONLY Creator Avatar packs, user-created packs, and clean borderless internet/WA-app packs)
+        val prefs = PreferencesManager(appContext)
+        if (prefs.getCatalogCleanupVersion() < 2) {
+            val allExisting = dao.getAllPacksSync()
+            for (p in allExisting) {
+                val id = p.pack.id
+                if (id in LEGACY_SELF_GENERATED_PACK_IDS ||
+                    id.startsWith("auto_studio_") ||
+                    id.startsWith("live_net_vol_")
+                ) {
+                    dao.deletePackById(id)
+                    runCatching { renderer.getPackDir(id).deleteRecursively() }
                 }
             }
-            // Self-heal missing files AND stamp "made by SIGMAOG1" onto all existing stickers once when requested
-            val existingPacks = dao.getAllPacksSync()
-            for (packWithStickers in existingPacks) {
-                val pack = packWithStickers.pack
-                var firstValidFile: File? = null
-                var packUpdated = false
-                for (sticker in packWithStickers.orderedStickers) {
-                    val currentFile = sticker.imagePath.takeIf { it.isNotBlank() }?.let(::File)
-                    val isValid = currentFile != null && currentFile.exists() && currentFile.length() > 0L
-                    if (!isValid) {
-                        val repaired = renderer.renderMemeStickerToWebP(
-                            sticker = sticker,
-                            isVoiced = pack.isVoiced,
-                            isAnimated = pack.isAnimated
-                        )
-                        dao.updateStickerImagePath(sticker.id, repaired.absolutePath)
-                        if (firstValidFile == null) firstValidFile = repaired
-                        packUpdated = true
-                    } else if (forceWatermarkRefresh) {
-                        if (pack.id == "pack_animated_emojis_greetings") {
-                            val refreshed = renderer.renderAnimatedMemeStickerToWebP(
-                                sticker = sticker,
-                                isVoiced = pack.isVoiced
-                            )
-                            dao.updateStickerImagePath(sticker.id, refreshed.absolutePath)
-                            if (firstValidFile == null) firstValidFile = refreshed
-                        } else if (sticker.bgDrawableName.isNotBlank() || pack.id.startsWith("pack_daily_") || pack.id.startsWith("pack_all_emotions_")) {
-                            val refreshed = renderer.renderMemeStickerToWebP(
-                                sticker = sticker,
-                                isVoiced = pack.isVoiced,
-                                isAnimated = pack.isAnimated
-                            )
-                            dao.updateStickerImagePath(sticker.id, refreshed.absolutePath)
-                            if (firstValidFile == null) firstValidFile = refreshed
-                        } else {
-                            renderer.stampWatermarkOnExistingStickerFile(currentFile)
-                            if (firstValidFile == null) firstValidFile = currentFile
-                        }
-                        packUpdated = true
-                    } else if (firstValidFile == null) {
-                        firstValidFile = currentFile
-                    }
-                }
-                val trayFile = pack.trayIconPath.takeIf { it.isNotBlank() }?.let(::File)
-                if (packUpdated || trayFile == null || !trayFile.exists() || trayFile.length() == 0L) {
-                    val repairedTray = renderer.generateTrayIcon(
-                        packId = pack.id,
-                        sourceFile = firstValidFile,
-                        fallbackDrawableName = pack.coverDrawableName
-                    )
-                    dao.markPackDownloaded(pack.id, pack.isDownloadedOffline, repairedTray.absolutePath)
-                    if (packUpdated) {
-                        val nextVer = ((pack.imageDataVersion.toIntOrNull() ?: 1) + 1).toString()
-                        dao.updatePackVersion(pack.id, nextVer)
-                    }
-                }
-            }
+            prefs.setCatalogCleanupVersion(2)
         }
 
-        // Ensure Daily Greetings & Chat, All Emotions Emoji Pack, and True Animated Emojis & Greetings exist
-        ensureEssentialGreetingAndEmojiPacksSeeded(forceRefresh = forceWatermarkRefresh)
-
-        // Ensure SIGMA OG 1 Creator Avatar Packs (Emotions & Actions + True Animated WebP Actions) exist
+        // Keep ONLY Creator Avatar packs from built-in assets
         ensureCreatorAvatarPacksSeeded(forceRefresh = forceWatermarkRefresh)
+
+        // Ensure the All-Stickers Mega Pack reflects all currently available stickers
+        rebuildAllStickersMasterPack()
 
         // Remove legacy promo and deprecated website banners if present from earlier installs
         bannerDao.deleteBannerById("banner_promo_1")
@@ -187,6 +116,171 @@ class StickerRepository(private val context: Context) {
                 )
             )
         }
+    }
+
+    /**
+     * Rebuilds the dedicated full-app "All Stickers Mega Pack" (`pack_all_stickers_master`)
+     * so every published sticker across the entire app — including newly fetched, imported,
+     * uploaded, or created stickers — is automatically gathered in one WhatsApp-ready pack!
+     */
+    suspend fun rebuildAllStickersMasterPack(): PackWithStickers? = withContext(Dispatchers.IO) {
+        val allPacks = dao.getAllPacksSync()
+            .filter { it.pack.isPublished && it.pack.id != ALL_STICKERS_MASTER_PACK_ID }
+            .sortedByDescending { it.pack.createdAt }
+
+        val collected = mutableListOf<StickerEntity>()
+        val seenPaths = HashSet<String>()
+        for (p in allPacks) {
+            for (s in p.publishedStickers) {
+                val f = s.imagePath.takeIf { it.isNotBlank() }?.let(::File)
+                if (f != null && f.exists() && f.length() > 0L && seenPaths.add(f.absolutePath)) {
+                    collected += s
+                }
+            }
+        }
+
+        if (collected.isEmpty()) return@withContext dao.getPackByIdSync(ALL_STICKERS_MASTER_PACK_ID)
+
+        val existingMaster = dao.getPackByIdSync(ALL_STICKERS_MASTER_PACK_ID)
+        val existingPaths = existingMaster?.orderedStickers?.map { it.imagePath }.orEmpty()
+        val newPaths = collected.map { it.imagePath }
+        if (existingMaster != null && existingPaths == newPaths &&
+            existingMaster.pack.trayIconPath.isNotBlank() &&
+            File(existingMaster.pack.trayIconPath).exists()
+        ) {
+            return@withContext existingMaster
+        }
+
+        val nextVer = ((existingMaster?.pack?.imageDataVersion?.toIntOrNull() ?: 0) + 1).toString()
+        val firstFile = File(collected.first().imagePath)
+        val trayFile = renderer.generateTrayIcon(
+            packId = ALL_STICKERS_MASTER_PACK_ID,
+            sourceFile = firstFile,
+            fallbackDrawableName = ""
+        )
+
+        dao.insertPack(
+            StickerPackEntity(
+                id = ALL_STICKERS_MASTER_PACK_ID,
+                name = "All Stickers Mega Pack",
+                publisher = AvatarStickerEngine.PACK_PUBLISHER_BRAND,
+                category = "All-in-One",
+                description = "Every sticker in the entire app (${collected.size} stickers) in one live pack — new stickers are added automatically! Export to WhatsApp in 30-sticker parts.",
+                isAnimated = false,
+                isVoiced = false,
+                isTrending = true,
+                trendSource = "Full App Collection",
+                trendHeatScore = 100,
+                isDownloadedOffline = true,
+                isUserCreated = false,
+                isPublished = true,
+                trayIconPath = trayFile.absolutePath,
+                imageDataVersion = nextVer,
+                createdAt = System.currentTimeMillis() + 50_000L
+            )
+        )
+
+        dao.deleteStickersForPack(ALL_STICKERS_MASTER_PACK_ID)
+        val masterStickers = collected.mapIndexed { idx, src ->
+            StickerEntity(
+                id = "master_${idx}_${src.id.take(28)}",
+                packId = ALL_STICKERS_MASTER_PACK_ID,
+                fileName = "master_${idx}_${src.fileName}",
+                imagePath = src.imagePath,
+                captionTop = src.captionTop,
+                captionBottom = src.captionBottom,
+                voiceText = src.voiceText,
+                voiceAudioPath = src.voiceAudioPath,
+                soundEffectKey = src.soundEffectKey,
+                emojis = src.emojis,
+                animationStyle = src.animationStyle,
+                accentColorHex = src.accentColorHex,
+                bgDrawableName = src.bgDrawableName,
+                isPublished = true,
+                orderIndex = idx
+            )
+        }
+        dao.insertStickers(masterStickers)
+        dao.markPackDownloaded(ALL_STICKERS_MASTER_PACK_ID, true, trayFile.absolutePath)
+        dao.getPackByIdSync(ALL_STICKERS_MASTER_PACK_ID)
+    }
+
+    /**
+     * Converts admin-uploaded gallery photos into clean, borderless 512x512 WebP stickers
+     * and adds them to an existing pack or a newly created pack, then updates the All-Stickers Master Pack.
+     */
+    suspend fun saveAdminUploadedPhotoStickers(
+        uris: List<Uri>,
+        targetPackId: String?,
+        newPackName: String?,
+        category: String = "Admin Uploads"
+    ): Pair<PackWithStickers?, Int> = withContext(Dispatchers.IO) {
+        if (uris.isEmpty()) return@withContext null to 0
+
+        val resolvedPackId = if (!targetPackId.isNullOrBlank() && dao.getPackByIdSync(targetPackId) != null) {
+            targetPackId
+        } else {
+            val cleanName = newPackName?.trim().orEmpty().ifBlank { "Admin Photo Stickers" }.take(44)
+            createCustomPack(
+                name = cleanName,
+                publisher = AvatarStickerEngine.PACK_PUBLISHER_BRAND,
+                description = "Uploaded directly from Admin Panel — clean borderless WhatsApp stickers.",
+                isVoiced = false,
+                isAnimated = false,
+                isUserCreated = false,
+                isPublished = true,
+                category = category.ifBlank { "Admin Uploads" }
+            ).id
+        }
+
+        val existingCount = dao.getStickersForPackSync(resolvedPackId).size
+        val saved = mutableListOf<StickerEntity>()
+        var firstFile: File? = null
+
+        uris.take(30).forEachIndexed { idx, uri ->
+            val decoded = renderer.decodeUriToBitmap(uri) ?: return@forEachIndexed
+            val stickerId = "adm_img_${UUID.randomUUID().toString().take(8)}"
+            val fileName = "$stickerId.webp"
+            val outFile = renderer.renderCleanBorderlessBitmapToWebP(
+                sourceBitmap = decoded,
+                packId = resolvedPackId,
+                fileName = fileName,
+                includeWatermark = false
+            )
+            decoded.recycle()
+            if (outFile.exists() && outFile.length() > 0L) {
+                if (firstFile == null) firstFile = outFile
+                saved += StickerEntity(
+                    id = stickerId,
+                    packId = resolvedPackId,
+                    fileName = fileName,
+                    imagePath = outFile.absolutePath,
+                    captionTop = "",
+                    captionBottom = "",
+                    voiceText = "",
+                    soundEffectKey = "",
+                    emojis = "🔥,✨",
+                    animationStyle = StickerAnimationStyle.BOUNCE.name,
+                    accentColorHex = "#25D366",
+                    isPublished = true,
+                    orderIndex = existingCount + idx
+                )
+            }
+        }
+
+        if (saved.isNotEmpty()) {
+            dao.insertStickers(saved)
+            val currentPack = dao.getPackByIdSync(resolvedPackId)?.pack
+            val traySource = currentPack?.trayIconPath?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() }
+                ?: firstFile
+            val trayFile = renderer.generateTrayIcon(resolvedPackId, traySource, "")
+            dao.markPackDownloaded(resolvedPackId, true, trayFile.absolutePath)
+            val nextVer = ((currentPack?.imageDataVersion?.toIntOrNull() ?: 1) + 1).toString()
+            dao.updatePackVersion(resolvedPackId, nextVer)
+            rebuildAllStickersMasterPack()
+        }
+
+        dao.getPackByIdSync(resolvedPackId) to saved.size
     }
 
     suspend fun downloadPackOffline(
@@ -315,6 +409,7 @@ class StickerRepository(private val context: Context) {
         dao.markPackDownloaded(targetPackId, true, trayFile.absolutePath)
         val nextVer = ((currentPack?.imageDataVersion?.toIntOrNull() ?: 1) + 1).toString()
         dao.updatePackVersion(targetPackId, nextVer)
+        rebuildAllStickersMasterPack()
         dao.getPackByIdSync(targetPackId) to newEntity
     }
 
@@ -637,6 +732,7 @@ class StickerRepository(private val context: Context) {
                 fallbackDrawableName = ""
             )
             dao.markPackDownloaded(packId, true, trayFile.absolutePath)
+            rebuildAllStickersMasterPack()
             dao.getPackByIdSync(packId)
         } finally {
             if (cleanHead !== avatarHead) runCatching { cleanHead.recycle() }
@@ -700,7 +796,9 @@ class StickerRepository(private val context: Context) {
         voiceAudioPath: String,
         emojis: String,
         animationStyle: StickerAnimationStyle,
-        soundEffectKey: String = MemeSoundEffect.VINE_BOOM.key
+        soundEffectKey: String = MemeSoundEffect.VINE_BOOM.key,
+        textPosition: EditorTextPosition = EditorTextPosition.BOTTOM,
+        textSizeScale: Float = 1f
     ): StickerEntity = withContext(Dispatchers.IO) {
         val existingStickers = dao.getStickersForPackSync(packId)
         val stickerId = "stk_${UUID.randomUUID().toString().take(8)}"
@@ -714,7 +812,9 @@ class StickerRepository(private val context: Context) {
             topCaption = captionTop,
             bottomCaption = captionBottom,
             textColorHex = textColorHex,
-            borderColorHex = borderColorHex
+            borderColorHex = borderColorHex,
+            textPosition = textPosition,
+            textSizeScale = textSizeScale
         )
 
         val entity = StickerEntity(
@@ -729,7 +829,7 @@ class StickerRepository(private val context: Context) {
             soundEffectKey = soundEffectKey,
             emojis = emojis.ifBlank { "🔥,😎" },
             animationStyle = animationStyle.name,
-            accentColorHex = borderColorHex,
+            accentColorHex = if (borderColorHex.equals("NONE", true)) "#25D366" else borderColorHex,
             isPublished = true,
             orderIndex = existingStickers.size
         )
@@ -740,6 +840,7 @@ class StickerRepository(private val context: Context) {
         val currentPack = dao.getPackByIdSync(packId)?.pack
         val nextVer = ((currentPack?.imageDataVersion?.toIntOrNull() ?: 1) + 1).toString()
         dao.updatePackVersion(packId, nextVer)
+        rebuildAllStickersMasterPack()
         entity
     }
 
@@ -775,11 +876,11 @@ class StickerRepository(private val context: Context) {
         val sticker = saveCustomStickerToPack(
             packId = packId,
             sourceBitmap = bitmap,
-            shape = StickerCutoutShape.ROUNDED_BADGE,
-            captionTop = meme.suggestedVinglish,
+            shape = StickerCutoutShape.CLEAN_BORDERLESS,
+            captionTop = "",
             captionBottom = "",
             textColorHex = "#FFFFFF",
-            borderColorHex = "#25D366",
+            borderColorHex = "NONE",
             voiceText = meme.title,
             voiceAudioPath = "",
             emojis = "😂,🔥",
@@ -862,11 +963,15 @@ class StickerRepository(private val context: Context) {
     suspend fun deletePack(packId: String) = withContext(Dispatchers.IO) {
         dao.deletePackById(packId)
         runCatching { renderer.getPackDir(packId).deleteRecursively() }
+        if (packId != ALL_STICKERS_MASTER_PACK_ID) {
+            rebuildAllStickersMasterPack()
+        }
     }
 
     suspend fun deleteSticker(stickerId: String, imagePath: String) = withContext(Dispatchers.IO) {
         dao.deleteStickerById(stickerId)
         if (imagePath.isNotBlank()) runCatching { File(imagePath).delete() }
+        rebuildAllStickersMasterPack()
     }
 
     suspend fun saveAdBanner(banner: AdBannerEntity) = withContext(Dispatchers.IO) {
@@ -1006,6 +1111,10 @@ class StickerRepository(private val context: Context) {
         dao.getPackByIdSync(packId)
     }
 
+    suspend fun getAllPacksSync(): List<PackWithStickers> = withContext(Dispatchers.IO) {
+        dao.getAllPacksSync()
+    }
+
     suspend fun getAllPackNamesSync(): List<String> = withContext(Dispatchers.IO) {
         dao.getAllPacksSync().map { it.pack.name }
     }
@@ -1062,16 +1171,23 @@ class StickerRepository(private val context: Context) {
                 val target = renderer.getStickerFile(packId, fileName)
                 renderer.writeWhatsAppWebP(item.bitmap, target)
                 target
+            } else if (item.bitmap != null && item.cleanBorderless) {
+                renderer.renderCleanBorderlessBitmapToWebP(
+                    sourceBitmap = item.bitmap,
+                    packId = packId,
+                    fileName = fileName,
+                    includeWatermark = false
+                )
             } else if (item.bitmap != null) {
                 renderer.renderBitmapStickerToWebP(
                     sourceBitmap = item.bitmap,
                     packId = packId,
                     fileName = fileName,
-                    shape = StickerCutoutShape.ROUNDED_BADGE,
+                    shape = StickerCutoutShape.CLEAN_BORDERLESS,
                     topCaption = item.captionTop,
                     bottomCaption = item.captionBottom,
                     textColorHex = "#FFFFFF",
-                    borderColorHex = item.accentColorHex
+                    borderColorHex = "NONE"
                 )
             } else {
                 return@forEachIndexed
@@ -1082,7 +1198,7 @@ class StickerRepository(private val context: Context) {
                 packId = packId,
                 fileName = fileName,
                 imagePath = outFile.absolutePath,
-                captionTop = item.captionTop.ifBlank { "SIGMA DROP" },
+                captionTop = item.captionTop.ifBlank { "" },
                 captionBottom = item.captionBottom,
                 voiceText = item.voiceText.ifBlank { item.captionTop },
                 soundEffectKey = item.soundEffectKey,
@@ -1102,6 +1218,9 @@ class StickerRepository(private val context: Context) {
             fallbackDrawableName = ""
         )
         dao.markPackDownloaded(packId, true, trayFile.absolutePath)
+        if (packId != ALL_STICKERS_MASTER_PACK_ID) {
+            rebuildAllStickersMasterPack()
+        }
         savedStickers.size
     }
 
@@ -1283,6 +1402,7 @@ class StickerRepository(private val context: Context) {
         )
         dao.insertStickers(savedStickers)
         dao.markPackDownloaded(packId, true, trayFile.absolutePath)
+        rebuildAllStickersMasterPack()
         dao.getPackByIdSync(packId)
     }
 
@@ -1304,5 +1424,6 @@ data class AutoPackStickerItem(
     val soundEffectKey: String,
     val accentColorHex: String,
     val alreadyComposed: Boolean = false,
-    val preRenderedFilePath: String? = null
+    val preRenderedFilePath: String? = null,
+    val cleanBorderless: Boolean = true
 )

@@ -183,11 +183,11 @@ class GeminiStickerService {
         style: StickerAiStyle
     ): AiImageResult {
         val fullPrompt = buildString {
-            append("Create a single centered WhatsApp die-cut sticker illustration of: ")
+            append("Create a single centered WhatsApp sticker illustration of: ")
             append(userPrompt.trim())
             append(". Art style: ")
             append(style.promptDirective)
-            append(". Keep the subject crisp, expressive, bold colors, clean isolated sticker silhouette with a thick white sticker border on a dark solid background. Do not render messy small text.")
+            append(". Make the subject super expressive, vibrant, clean isolated character or object with NO square box frame, NO rectangular border, and NO messy text. Place cleanly on a pure uniform solid background so it cuts out effortlessly.")
         }
 
         var lastError: Exception? = null
@@ -237,12 +237,12 @@ class GeminiStickerService {
         extraInstruction: String
     ): Bitmap {
         val prompt = buildString {
-            append("Transform this photo into a high-craft WhatsApp die-cut vinyl sticker. ")
-            append("Apply style: ${style.promptDirective}. ")
+            append("Completely transform this photo into an illustrated cartoon WhatsApp sticker (do NOT return the raw photograph — genuinely redraw it as cartoon/illustration art!). ")
+            append("Target style: ${style.promptDirective}. ")
             if (extraInstruction.isNotBlank()) {
                 append("Extra detail: ${extraInstruction.trim()}. ")
             }
-            append("Keep the main subject recognizable, expressive, vibrant, with a thick crisp white die-cut sticker outline.")
+            append("Keep the person or subject clearly recognizable with expressive cartoon eyes, clean cel-shaded colors, bold linework, isolated subject with NO square photo border and NO background clutter.")
         }
 
         var lastError: Exception? = null

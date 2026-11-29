@@ -14,13 +14,16 @@ import com.example.audio.MemeSoundEffect
 import com.example.audio.VoiceStickerManager
 import com.example.data.AdBannerEntity
 import com.example.data.AppSettings
+import com.example.data.AppThemeMode
 import com.example.data.AppUpdateChecker
 import com.example.data.AppUpdateInfo
 import com.example.data.AudioTrimRange
 import com.example.data.AutoStickerEngine
 import com.example.data.AvatarEmotionTemplate
+import com.example.data.CartoonizerEngine
 import com.example.data.EdgeAutoCropper
 import com.example.data.EditorTextPosition
+import com.example.data.ExternalStickerSourcesEngine
 import com.example.data.InterestRecommendationEngine
 import com.example.data.InterestSignalType
 import com.example.data.MemeTemplateStyle
@@ -304,20 +307,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val matchesFilter = when (filter) {
                 DiscoverFilter.FOR_YOU -> true
                 DiscoverFilter.ALL -> true
-                DiscoverFilter.GREETINGS -> p.id == "pack_daily_greetings_chat" ||
-                    p.id == "pack_animated_emojis_greetings" ||
-                    p.id == "pack_all_emotions_emojis" ||
+                DiscoverFilter.GREETINGS -> p.id.contains("greeting", ignoreCase = true) ||
                     p.category.contains("Greeting", ignoreCase = true) ||
-                    p.name.contains("Greeting", ignoreCase = true)
+                    p.name.contains("Greeting", ignoreCase = true) ||
+                    p.name.contains("Salam", ignoreCase = true) ||
+                    p.name.contains("Good Morning", ignoreCase = true)
                 DiscoverFilter.LIVE_INTERNET -> p.id.startsWith("live_net_") ||
+                    p.id.startsWith("ext_") ||
                     p.id.startsWith("auto_") ||
                     p.id == "pack_internet_real_memes" ||
                     p.category.contains("Live", ignoreCase = true) ||
-                    p.trendSource.contains("Live", ignoreCase = true)
+                    p.trendSource.contains("Live", ignoreCase = true) ||
+                    p.trendSource.contains("getstickerpack", ignoreCase = true) ||
+                    p.trendSource.contains("WhatsApp", ignoreCase = true)
                 DiscoverFilter.TRENDING -> p.isTrending
                 DiscoverFilter.ANIMATED -> p.isAnimated
                 DiscoverFilter.MEMES -> p.category.contains("Meme", ignoreCase = true) ||
                     p.category.contains("Desi", ignoreCase = true) ||
+                    p.category.contains("Funny", ignoreCase = true) ||
                     p.category.contains("Roast", ignoreCase = true) ||
                     p.trendSource.contains("Meme", ignoreCase = true)
                 DiscoverFilter.VOICED -> p.isVoiced
@@ -357,11 +364,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        // Always pin General Greetings & Daily Chat at Position #1 (TOP) of Sticker Packs listing
+        // Pin All Stickers Mega Pack at #1 and Greetings pack right after at top of listing
         if (q.isEmpty() && filter in listOf(DiscoverFilter.ALL, DiscoverFilter.FOR_YOU, DiscoverFilter.GREETINGS)) {
-            val greetingsFirst = sorted.firstOrNull { it.pack.id == "pack_daily_greetings_chat" }
-            if (greetingsFirst != null) {
-                listOf(greetingsFirst) + sorted.filterNot { it.pack.id == "pack_daily_greetings_chat" }
+            val masterPack = sorted.firstOrNull { it.pack.id == StickerRepository.ALL_STICKERS_MASTER_PACK_ID }
+            val greetingsPack = sorted.firstOrNull {
+                it.pack.id != StickerRepository.ALL_STICKERS_MASTER_PACK_ID &&
+                    (it.pack.category.contains("Greeting", ignoreCase = true) ||
+                        it.pack.name.contains("Greeting", ignoreCase = true))
+            }
+            val pinned = listOfNotNull(
+                if (filter != DiscoverFilter.GREETINGS) masterPack else null,
+                greetingsPack
+            )
+            if (pinned.isNotEmpty()) {
+                val pinnedIds = pinned.map { it.pack.id }.toSet()
+                pinned + sorted.filterNot { it.pack.id in pinnedIds }
             } else {
                 sorted
             }
@@ -388,20 +405,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val matchesFilter = when (filter) {
                 DiscoverFilter.FOR_YOU -> true
                 DiscoverFilter.ALL -> true
-                DiscoverFilter.GREETINGS -> p.id == "pack_daily_greetings_chat" ||
-                    p.id == "pack_animated_emojis_greetings" ||
-                    p.id == "pack_all_emotions_emojis" ||
+                DiscoverFilter.GREETINGS -> p.id.contains("greeting", ignoreCase = true) ||
                     p.category.contains("Greeting", ignoreCase = true) ||
                     p.name.contains("Greeting", ignoreCase = true)
                 DiscoverFilter.LIVE_INTERNET -> p.id.startsWith("live_net_") ||
+                    p.id.startsWith("ext_") ||
                     p.id.startsWith("auto_") ||
                     p.id == "pack_internet_real_memes" ||
                     p.category.contains("Live", ignoreCase = true) ||
-                    p.trendSource.contains("Live", ignoreCase = true)
+                    p.trendSource.contains("Live", ignoreCase = true) ||
+                    p.trendSource.contains("getstickerpack", ignoreCase = true) ||
+                    p.trendSource.contains("WhatsApp", ignoreCase = true)
                 DiscoverFilter.TRENDING -> p.isTrending
                 DiscoverFilter.ANIMATED -> p.isAnimated || sticker.animationStyle.isNotBlank()
                 DiscoverFilter.MEMES -> p.category.contains("Meme", ignoreCase = true) ||
                     p.category.contains("Desi", ignoreCase = true) ||
+                    p.category.contains("Funny", ignoreCase = true) ||
                     p.category.contains("Roast", ignoreCase = true) ||
                     p.trendSource.contains("Meme", ignoreCase = true)
                 DiscoverFilter.VOICED -> p.isVoiced || sticker.voiceText.isNotBlank() || sticker.soundEffectKey.isNotBlank()
@@ -603,7 +622,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch(Dispatchers.IO) {
             preferences.recordAppSessionStart()
-            delay(100L)
+            // Instant startup: load cached live stickers immediately on IO so Live Strip renders in <50ms!
+            val cachedLive = preferences.getLastLiveTopMemes().ifEmpty { realMemeApi.getInstantStarterMemes() }
+            if (_realInternetMemes.value.isEmpty() && cachedLive.isNotEmpty()) {
+                _realInternetMemes.value = cachedLive
+            }
+
             val needsZeroOverlapMigration = preferences.getWatermarkVersionApplied() < 2
             repository.ensureSeeded(forceWatermarkRefresh = needsZeroOverlapMigration)
             _isInitialSeedingComplete.value = true
@@ -619,8 +643,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _showWhatsNewDialog.value = true
             }
 
-            // Automatically run today's daily custom + online sticker drop (zero APK updates needed)
-            delay(650L)
+            // Defer daily online/app sticker sync cleanly so UI scrolling stays 100% smooth on launch
+            delay(1_400L)
             val dropResult = AutoStickerEngine.runDailyAutoStickerDrop(
                 context = appContext,
                 repository = repository,
@@ -635,11 +659,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
-            delay(300L)
+            delay(1_800L)
             voiceManager.preloadAllSoundEffects()
         }
         viewModelScope.launch(Dispatchers.IO) {
-            delay(900L)
+            delay(2_400L)
             val ghUpdate = AppUpdateChecker.pullLatestUpdateFromGitHub(appContext)
             if (ghUpdate != null && ghUpdate.isUpdateAvailable) {
                 _githubReleaseUpdate.value = ghUpdate
@@ -649,8 +673,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         restartCloudObservers()
         FirebaseAuth.getInstance().addAuthStateListener(authStateListener)
         viewModelScope.launch {
-            delay(250L)
-            refreshRealInternetMemes()
+            delay(650L)
+            refreshRealInternetMemes(forceFresh = false)
         }
     }
 
@@ -663,10 +687,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openUpdateDownloadUrl(url: String) {
-        val target = url.ifBlank { AppUpdateChecker.OFFICIAL_WEBSITE_URL }
-        val opened = SecurityUtils.openSafeExternalUrl(appContext, target)
-        if (!opened) {
-            SecurityUtils.openSafeExternalUrl(appContext, AppUpdateChecker.OFFICIAL_WEBSITE_URL)
+        val target = url.ifBlank { AppUpdateChecker.PRIMARY_GITHUB_APK_URL }
+        viewModelScope.launch {
+            val resolvedUrl = AppUpdateChecker.resolveHealthyApkMirror(target)
+            if (resolvedUrl != target) {
+                _snackbarMessage.value = "Primary GitHub link busy — switched automatically to backup download mirror!"
+            }
+            val opened = SecurityUtils.openSafeExternalUrl(appContext, resolvedUrl)
+            if (!opened) {
+                SecurityUtils.openSafeExternalUrl(appContext, AppUpdateChecker.GITHUB_RELEASES_PAGE_URL)
+            }
         }
     }
 
@@ -974,9 +1004,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun onAppForegrounded() {
         val now = System.currentTimeMillis()
-        if (now - lastAutoLiveRefreshMillis < 12_000L) return
+        // Throttle foreground auto-refresh to 10 minutes so switching apps never triggers CPU/network lag
+        if (now - lastAutoLiveRefreshMillis < 600_000L) return
         lastAutoLiveRefreshMillis = now
-        refreshRealInternetMemes(forceFresh = true)
+        refreshRealInternetMemes(forceFresh = false)
     }
 
     fun refreshRealInternetMemes(forceFresh: Boolean = true) {
@@ -985,22 +1016,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isLoadingRealMemes.value = true
             try {
-                // Snapshot current top live stickers BEFORE overwriting so every previous sticker rolls into a pack below!
                 val previousTopSnapshot = _realInternetMemes.value.toList()
                 val memes = realMemeApi.fetchLiveRealMemes(forceBypassCooldown = forceFresh)
                 if (memes.isNotEmpty()) {
                     _realInternetMemes.value = memes
+                    withContext(Dispatchers.IO) {
+                        preferences.setLastLiveTopMemes(memes.take(18))
+                    }
                     if (FirebaseAuth.getInstance().currentUser != null) {
                         cloudRepo.syncTrendingMemesToFirestore(memes)
                             .onFailure { Log.w(TAG, "Cloud trending memes sync skipped: ${it.message}") }
                     }
-                    // Autonomously archive older/previous live stickers into permanent 12-sticker WhatsApp packs below
-                    // while keeping the freshest live arrivals right at the top strip (zero stickers lost!).
-                    launchAutonomousLivePackRollover(
-                        incomingMemes = memes,
-                        previousTopMemes = previousTopSnapshot,
-                        forceRestart = forceFresh
-                    )
+                    // Only pack at most 1 clean live pack when needed (max 4 rolling live packs total — prevents endless Vol. 23 lag!)
+                    val existingLivePackCount = allPacks.value.count { it.pack.id.startsWith("live_net_vol_") }
+                    if (existingLivePackCount < 4 || forceFresh) {
+                        launchAutonomousLivePackRollover(
+                            incomingMemes = memes,
+                            previousTopMemes = previousTopSnapshot,
+                            forceRestart = forceFresh
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1031,9 +1066,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     previousTopMemes = previousTopMemes,
                     targetPackSize = 12,
                     minPackSize = 10,
-                    maxNewPacksPerRun = 3,
+                    maxNewPacksPerRun = 1,
                     onProgressPack = { label -> _liveAutoPackStatus.value = label }
                 )
+                // Prune oldest excess live_net_vol_* packs beyond 4 so the app stays ultra-fast and lightweight
+                val livePacksSorted = repository.getAllPacksSync()
+                    .filter { it.pack.id.startsWith("live_net_vol_") }
+                    .sortedByDescending { it.pack.createdAt }
+                if (livePacksSorted.size > 4) {
+                    livePacksSorted.drop(4).forEach { oldPack ->
+                        repository.deletePack(oldPack.pack.id)
+                    }
+                    repository.rebuildAllStickersMasterPack()
+                }
                 if (result.freshTopMemes.isNotEmpty()) {
                     _realInternetMemes.value = result.freshTopMemes
                 }
@@ -1041,7 +1086,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     refreshOfflineStorageSize()
                     val latest = result.latestPackName ?: "Live Internet Pack"
                     _snackbarMessage.value =
-                        "Updated live stickers! Previous stickers saved below in $latest (${result.stickersArchived} ready for WhatsApp)"
+                        "Updated live stickers! Saved $latest (${result.stickersArchived} borderless stickers ready for WhatsApp)"
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1199,6 +1244,63 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setAppThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch {
+            preferences.setAppThemeMode(mode)
+        }
+    }
+
+    fun cycleLightDarkTheme() {
+        val current = AppThemeMode.fromString(settings.value.appThemeMode)
+        val next = when (current) {
+            AppThemeMode.DARK -> AppThemeMode.LIGHT
+            AppThemeMode.LIGHT -> AppThemeMode.DARK
+            AppThemeMode.SYSTEM -> AppThemeMode.LIGHT
+        }
+        setAppThemeMode(next)
+    }
+
+    fun syncOnlineAndOtherAppsNow() {
+        if (_isLoadingRealMemes.value) return
+        viewModelScope.launch {
+            _isLoadingRealMemes.value = true
+            _liveAutoPackStatus.value = "Fetching online packs (Hindi, Greetings, Funny) & installed sticker apps..."
+            try {
+                val webRes = withContext(Dispatchers.IO) {
+                    ExternalStickerSourcesEngine.syncCuratedAndTrendingWebStickerPacks(
+                        repository = repository,
+                        forceRefresh = true
+                    )
+                }
+                val appRes = withContext(Dispatchers.IO) {
+                    ExternalStickerSourcesEngine.syncFromInstalledWhatsAppStickerApps(
+                        context = appContext,
+                        repository = repository
+                    )
+                }
+                withContext(Dispatchers.IO) {
+                    repository.rebuildAllStickersMasterPack()
+                }
+                refreshOfflineStorageSize()
+                val totalPacks = webRes.first + appRes.first
+                val totalStickers = webRes.second + appRes.second
+                _snackbarMessage.value = if (totalPacks > 0) {
+                    "Synced $totalPacks pack(s) ($totalStickers stickers) from online sources & installed WA sticker apps! All Stickers Mega Pack updated."
+                } else {
+                    "All online & installed sticker app packs are already synced and up to date!"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "External sticker sync failed: ${e.message}")
+                _snackbarMessage.value = "Sync warning: ${e.localizedMessage ?: "Check internet connection"}"
+            } finally {
+                _liveAutoPackStatus.value = null
+                _isLoadingRealMemes.value = false
+            }
+        }
+    }
+
     fun clearSnackbar() {
         _snackbarMessage.value = null
     }
@@ -1346,6 +1448,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             launchPreparedWhatsAppExport(readyPack)
+            refreshOfflineStorageSize()
+        }
+    }
+
+    fun addMasterPackVolumeToWhatsApp(pack: PackWithStickers, volumeIndex: Int) {
+        trackPackInterest(pack, InterestSignalType.WHATSAPP_EXPORT)
+        viewModelScope.launch {
+            val readyPack = repository.downloadPackOffline(pack.pack.id) ?: pack
+            when (val prepared = WhatsAppExporter.prepareMasterPackVolumeExport(appContext, readyPack, volumeIndex)) {
+                is WhatsAppPreparedExport.Ready -> {
+                    _pendingWhatsAppExport.value = PendingWhatsAppExport(
+                        pack = readyPack,
+                        intent = prepared.intent
+                    )
+                }
+                is WhatsAppPreparedExport.NeedMoreStickers -> {
+                    _snackbarMessage.value =
+                        "Part $volumeIndex needs at least 3 stickers to export to WhatsApp."
+                }
+                is WhatsAppPreparedExport.WhatsAppNotInstalled -> {
+                    _snackbarMessage.value =
+                        "Install WhatsApp or WhatsApp Business to add '${readyPack.pack.name}'."
+                }
+            }
             refreshOfflineStorageSize()
         }
     }
@@ -1802,48 +1928,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun remixPickedPhotoWithAi(style: StickerAiStyle, instruction: String) {
-        val source = _pickedPhotoBitmap.value
+        val source = _originalPickedPhotoBitmap.value ?: _pickedPhotoBitmap.value
         if (source == null) {
-            _snackbarMessage.value = "Pick a photo first to remix with AI!"
+            _snackbarMessage.value = "Pick a photo first to convert into a cartoon sticker!"
             return
         }
         viewModelScope.launch {
-            _aiImageState.value = AiImageGenUiState.Loading("Remixing your photo into ${style.label} sticker...")
+            _aiImageState.value = AiImageGenUiState.Loading("Converting your photo into ${style.label}...")
             try {
                 val remixed = aiService.remixPhotoAsSticker(source, style, instruction)
-                _originalPickedPhotoBitmap.value = remixed
                 _pickedPhotoBitmap.value = remixed
                 _originalAiBitmap.value = remixed
                 _isPhotoAutoCropped.value = false
                 _isAiAutoCropped.value = false
                 _lastAutoCropInfo.value = null
                 _aiImageState.value = AiImageGenUiState.Success(remixed, instruction.ifBlank { style.label })
-                _snackbarMessage.value = "AI sticker remix ready! Add Vinglish text & save to pack."
+                _snackbarMessage.value = "AI ${style.label} sticker ready! Customize text, placement & color below."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Cloud photo AI remix unavailable, applying local vinyl sticker style: ${e.message}")
-                val styledLocal = withContext(Dispatchers.Default) {
-                    val borderHex = when (style) {
-                        StickerAiStyle.DESI_COMIC -> "#FFB300"
-                        StickerAiStyle.NEON_3D -> "#00E5FF"
-                        StickerAiStyle.CHIBI_ANIME -> "#FF3B8D"
-                        StickerAiStyle.RETRO_BOLLY -> "#FF6D00"
-                        StickerAiStyle.SIGMA_MINIMAL -> "#25D366"
-                    }
-                    ResilientApiManager.recordSuccess("ai_img_studio_engine", latencyMs = 40L, isBackupFailover = true)
-                    repository.renderer.composeCustomBitmapSticker(
+                Log.w(TAG, "Cloud AI photo cartoonizer unavailable, running on-device CartoonizerEngine: ${e.message}")
+                val cartoonized = withContext(Dispatchers.Default) {
+                    val start = System.currentTimeMillis()
+                    val bmp = CartoonizerEngine.cartoonizeBitmap(
                         source = source,
-                        shape = StickerCutoutShape.ROUNDED_BADGE,
-                        topCaption = instruction.trim().take(20),
-                        bottomCaption = style.label.uppercase(),
-                        textColorHex = "#FFFFFF",
-                        borderColorHex = borderHex
+                        style = style,
+                        targetMaxSide = 512
                     )
+                    ResilientApiManager.recordSuccess(
+                        "ai_img_studio_engine",
+                        latencyMs = System.currentTimeMillis() - start,
+                        isBackupFailover = true
+                    )
+                    bmp
                 }
-                _pickedPhotoBitmap.value = styledLocal
-                _aiImageState.value = AiImageGenUiState.Success(styledLocal, instruction.ifBlank { style.label })
-                _snackbarMessage.value = "Auto-switched to Local Vinyl FX — photo styled & stamped made by SIGMAOG1!"
+                _pickedPhotoBitmap.value = cartoonized
+                _aiImageState.value = AiImageGenUiState.Success(cartoonized, instruction.ifBlank { style.label })
+                _snackbarMessage.value = "Converted photo to ${style.label} cartoon! Customize text & save."
             }
         }
     }
@@ -1993,6 +2114,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         emojis: String,
         animationStyle: StickerAnimationStyle,
         soundEffectKey: String = MemeSoundEffect.VINE_BOOM.key,
+        textPosition: EditorTextPosition = EditorTextPosition.BOTTOM,
+        textSizeScale: Float = 1.0f,
         onSaved: (packId: String) -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -2017,12 +2140,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     voiceAudioPath = voiceAudioPath,
                     emojis = emojis,
                     animationStyle = animationStyle,
-                    soundEffectKey = soundEffectKey
+                    soundEffectKey = soundEffectKey,
+                    textPosition = textPosition,
+                    textSizeScale = textSizeScale
                 )
                 voiceManager.clearRecordedVoice()
                 refreshOfflineStorageSize()
                 syncCurrentUserProfileToCloud()
-                _snackbarMessage.value = "Custom voiced sticker saved offline (made by SIGMAOG1)!"
+                _snackbarMessage.value = "Custom sticker saved & synced to All Stickers Mega Pack!"
                 onSaved(resolvedPackId)
             } catch (e: CancellationException) {
                 throw e
@@ -2034,9 +2159,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Saves the user's custom photo or AI sticker (stamped "made by SIGMAOG1") AND launches
-     * WhatsApp's 1-click importer immediately. If the pack has fewer than WhatsApp's 3-sticker minimum,
-     * automatically adds matching companion variants from the same photo so export works on the very first try!
+     * Saves the user's custom photo or AI sticker AND launches WhatsApp's 1-click importer immediately.
      */
     fun saveAndAddStudioStickerToWhatsApp(
         sourceBitmap: Bitmap,
@@ -2051,7 +2174,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         voiceAudioPath: String,
         emojis: String,
         animationStyle: StickerAnimationStyle,
-        soundEffectKey: String = MemeSoundEffect.VINE_BOOM.key
+        soundEffectKey: String = MemeSoundEffect.VINE_BOOM.key,
+        textPosition: EditorTextPosition = EditorTextPosition.BOTTOM,
+        textSizeScale: Float = 1.0f
     ) {
         viewModelScope.launch {
             try {
@@ -2075,16 +2200,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     voiceAudioPath = voiceAudioPath,
                     emojis = emojis,
                     animationStyle = animationStyle,
-                    soundEffectKey = soundEffectKey
+                    soundEffectKey = soundEffectKey,
+                    textPosition = textPosition,
+                    textSizeScale = textSizeScale
                 )
 
-                // WhatsApp requires at least 3 stickers per pack — auto-add matching styled variants if needed
+                // WhatsApp requires at least 3 stickers per pack — auto-add matching companion variants if needed
                 var currentPack = repository.getPackByIdSync(resolvedPackId)
                 val existingCount = currentPack?.publishedStickers?.size ?: 0
                 if (existingCount < 3) {
                     val missing = 3 - existingCount
-                    val variantShapes = listOf(StickerCutoutShape.CIRCLE, StickerCutoutShape.SQUIRCLE)
-                    val variantBorders = listOf("#FFB300", "#00E5FF")
                     val variantCaptions = listOf(
                         (captionTop.ifBlank { "SIGMA VIBES" }) to "FULL OP 🔥",
                         "LEGEND MODE" to (captionBottom.ifBlank { "ONLY FACTS" })
@@ -2094,16 +2219,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         repository.saveCustomStickerToPack(
                             packId = resolvedPackId,
                             sourceBitmap = sourceBitmap,
-                            shape = variantShapes[i % variantShapes.size],
+                            shape = shape,
                             captionTop = vTop,
                             captionBottom = vBot,
                             textColorHex = textColorHex,
-                            borderColorHex = variantBorders[i % variantBorders.size],
+                            borderColorHex = borderColorHex,
                             voiceText = voiceText,
                             voiceAudioPath = voiceAudioPath,
                             emojis = emojis,
                             animationStyle = animationStyle,
-                            soundEffectKey = soundEffectKey
+                            soundEffectKey = soundEffectKey,
+                            textPosition = textPosition,
+                            textSizeScale = textSizeScale
                         )
                     }
                 }
@@ -2273,25 +2400,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     forceNow = true
                 )
 
-                val existingNames = allPacks.value.map { it.pack.name }
-                val aiAdded = runCatching {
-                    val discovered = aiService.discoverTrendingStickerPacks(existingNames)
-                    repository.ingestDiscoveredTrends(discovered)
-                }.getOrDefault(0)
-
-                val totalAdded = aiAdded + autoResult.packsCreatedOrUpdated
+                val totalAdded = autoResult.packsCreatedOrUpdated
                 preferences.recordTrendSyncTimestamp()
                 refreshOfflineStorageSize()
                 _trendScanState.value = TrendScanUiState.Success(totalAdded)
                 _snackbarMessage.value = when {
                     totalAdded > 0 && syncedMemes > 0 ->
-                        "Auto-added $totalAdded fresh packs & synced $syncedMemes live memes!"
+                        "Synced $totalAdded online/app sticker pack(s) & $syncedMemes live memes! All Stickers Mega Pack updated."
                     totalAdded > 0 ->
-                        "Auto-added $totalAdded new custom & viral sticker packs (made by SIGMAOG1)!"
+                        autoResult.summaryMessage
                     syncedMemes > 0 ->
                         "Synced $syncedMemes fresh trending social memes!"
                     else ->
-                        "All latest online memes & auto-stickers are up to date!"
+                        "All online & installed sticker packs are up to date!"
                 }
             } catch (e: TimeoutCancellationException) {
                 _trendScanState.value = TrendScanUiState.Error("Trend radar timed out. Please retry.")

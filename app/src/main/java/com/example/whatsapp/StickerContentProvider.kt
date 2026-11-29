@@ -69,6 +69,15 @@ class StickerContentProvider : ContentProvider() {
         return true
     }
 
+    private fun parseVirtualVolume(rawPackId: String): Pair<String, Int?> {
+        val marker = "__vol_"
+        val idx = rawPackId.lastIndexOf(marker)
+        if (idx <= 0) return rawPackId to null
+        val vol = rawPackId.substring(idx + marker.length).toIntOrNull()
+        if (vol == null || vol < 1) return rawPackId to null
+        return rawPackId.substring(0, idx) to vol
+    }
+
     override fun query(
         uri: Uri,
         projection: Array<out String>?,
@@ -81,13 +90,38 @@ class StickerContentProvider : ContentProvider() {
         return when (matcher.match(uri)) {
             METADATA_CODE -> buildPackCursor(ctx, dao.getPublishedPacksSync())
             METADATA_CODE_FOR_SINGLE_PACK -> {
-                val id = uri.lastPathSegment ?: return null
-                val pack = dao.getPackByIdSync(id)?.takeIf { it.pack.isPublished }
-                buildPackCursor(ctx, listOfNotNull(pack))
+                val requestedId = uri.lastPathSegment ?: return null
+                val (baseId, volNum) = parseVirtualVolume(requestedId)
+                val pack = dao.getPackByIdSync(baseId)?.takeIf { it.pack.isPublished }
+                if (pack == null) {
+                    buildPackCursor(ctx, emptyList())
+                } else if (volNum != null) {
+                    val slice = pack.publishedStickers.drop((volNum - 1) * 30).take(30)
+                    if (slice.size < 3) {
+                        buildPackCursor(ctx, emptyList())
+                    } else {
+                        val virtualPack = pack.copy(
+                            pack = pack.pack.copy(
+                                id = requestedId,
+                                name = "${pack.pack.name} (Part $volNum)"
+                            ),
+                            stickers = slice
+                        )
+                        buildPackCursor(ctx, listOf(virtualPack))
+                    }
+                } else {
+                    buildPackCursor(ctx, listOf(pack))
+                }
             }
             STICKERS_CODE -> {
-                val id = uri.lastPathSegment ?: return null
-                val stickers = dao.getPublishedStickersForPackSync(id).take(30)
+                val requestedId = uri.lastPathSegment ?: return null
+                val (baseId, volNum) = parseVirtualVolume(requestedId)
+                val allStickers = dao.getPublishedStickersForPackSync(baseId)
+                val stickers = if (volNum != null) {
+                    allStickers.drop((volNum - 1) * 30).take(30)
+                } else {
+                    allStickers.take(30)
+                }
                 val cursor = MatrixCursor(
                     arrayOf(STICKER_FILE_NAME_IN_QUERY, STICKER_FILE_EMOJI_IN_QUERY)
                 )
@@ -106,17 +140,19 @@ class StickerContentProvider : ContentProvider() {
 
         val segments = uri.pathSegments
         if (segments.size < 3) throw FileNotFoundException("Invalid sticker asset path: $uri")
-        val packId = segments[1]
+        val rawPackId = segments[1]
         val fileName = segments[2]
 
         // Reject any path traversal characters immediately
-        if (packId.contains("..") || packId.contains("/") || fileName.contains("..") || fileName.contains("/")) {
+        if (rawPackId.contains("..") || rawPackId.contains("/") || fileName.contains("..") || fileName.contains("/")) {
             throw SecurityException("Invalid sticker asset path segment.")
         }
 
+        val (packId, _) = parseVirtualVolume(rawPackId)
         val renderer = StickerAssetRenderer(ctx)
+        val storageRoot = File(ctx.filesDir, "sticker_packs")
         val packDir = renderer.getPackDir(packId)
-        val file = File(packDir, fileName)
+        var file = File(packDir, fileName)
         if (!SecurityUtils.isFileConfinedToDir(packDir, file)) {
             throw SecurityException("Sticker asset path escapes confined directory.")
         }
@@ -126,26 +162,42 @@ class StickerContentProvider : ContentProvider() {
             val packWithStickers = dao.getPackByIdSync(packId)
             if (packWithStickers != null && packWithStickers.pack.isPublished) {
                 if (fileName == "tray_icon.png") {
-                    val firstStickerFile = packWithStickers.publishedStickers.firstOrNull()?.let { s ->
-                        val f = renderer.getStickerFile(packId, s.fileName)
-                        if (!f.exists() || f.length() == 0L) {
+                    val existingTray = packWithStickers.pack.trayIconPath.takeIf { it.isNotBlank() }?.let(::File)
+                    if (existingTray != null && existingTray.exists() && existingTray.length() > 0L &&
+                        SecurityUtils.isFileConfinedToDir(storageRoot, existingTray)
+                    ) {
+                        file = existingTray
+                    } else {
+                        val firstStickerFile = packWithStickers.publishedStickers.firstOrNull()?.let { s ->
+                            val direct = s.imagePath.takeIf { it.isNotBlank() }?.let(::File)
+                                ?.takeIf { it.exists() && it.length() > 0L && SecurityUtils.isFileConfinedToDir(storageRoot, it) }
+                            direct ?: renderer.getStickerFile(packId, s.fileName).also { f ->
+                                if (!f.exists() || f.length() == 0L) {
+                                    renderer.renderMemeStickerToWebP(
+                                        s,
+                                        packWithStickers.pack.isVoiced,
+                                        packWithStickers.pack.isAnimated
+                                    )
+                                }
+                            }
+                        }
+                        file = renderer.generateTrayIcon(packId, firstStickerFile, packWithStickers.pack.coverDrawableName)
+                    }
+                } else {
+                    val sticker = packWithStickers.publishedStickers.firstOrNull { it.fileName == fileName }
+                    if (sticker != null) {
+                        val directPathFile = sticker.imagePath.takeIf { it.isNotBlank() }?.let(::File)
+                        if (directPathFile != null && directPathFile.exists() && directPathFile.length() > 0L &&
+                            SecurityUtils.isFileConfinedToDir(storageRoot, directPathFile)
+                        ) {
+                            file = directPathFile
+                        } else {
                             renderer.renderMemeStickerToWebP(
-                                s,
+                                sticker,
                                 packWithStickers.pack.isVoiced,
                                 packWithStickers.pack.isAnimated
                             )
                         }
-                        f
-                    }
-                    renderer.generateTrayIcon(packId, firstStickerFile, packWithStickers.pack.coverDrawableName)
-                } else {
-                    val sticker = packWithStickers.publishedStickers.firstOrNull { it.fileName == fileName }
-                    if (sticker != null) {
-                        renderer.renderMemeStickerToWebP(
-                            sticker,
-                            packWithStickers.pack.isVoiced,
-                            packWithStickers.pack.isAnimated
-                        )
                     }
                 }
             }
@@ -198,8 +250,11 @@ class StickerContentProvider : ContentProvider() {
         )
         packs.filter { it.pack.isPublished && it.publishedStickers.size >= 3 }.forEach { pws ->
             val p = pws.pack
+            val (baseId, _) = parseVirtualVolume(p.id)
             val hasTrueAnimatedWebp = p.isAnimated && pws.publishedStickers.firstOrNull()?.let { s ->
-                val f = renderer.getStickerFile(p.id, s.fileName)
+                val f = s.imagePath.takeIf { it.isNotBlank() }?.let(::File)
+                    ?.takeIf { it.exists() }
+                    ?: renderer.getStickerFile(baseId, s.fileName)
                 f.exists() && AnimatedWebpEncoder.isAnimatedWebP(f)
             } == true
             val brandedPublisher = p.publisher.ifBlank { AvatarStickerEngine.PACK_PUBLISHER_BRAND }.let { pub ->

@@ -78,9 +78,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.R
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AllInclusive
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Face
 import com.example.data.AdBannerEntity
 import com.example.data.AppUpdateInfo
@@ -88,6 +92,7 @@ import com.example.data.PackWithStickers
 import com.example.data.RealInternetMeme
 import com.example.data.RecommendedSticker
 import com.example.data.StickerEntity
+import com.example.data.StickerRepository
 import com.example.data.UserInterestTopic
 import com.example.ui.DiscoverFilter
 import com.example.ui.StickerSortOrder
@@ -97,13 +102,10 @@ import com.example.ui.components.StickerPackCard
 import com.example.ui.components.StickerThumbnailTile
 import com.example.ui.components.resolveStickerDrawableResId
 import com.example.ui.components.toCarouselBannerItem
-import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CyberGold
 import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.ElevatedCarbon
 import com.example.ui.theme.HyperMagenta
 import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.OutlineCarbon
 import com.example.ui.theme.WhatsAppEmerald
 import java.io.File
 
@@ -151,18 +153,19 @@ fun DiscoverScreen(
     isExportingLivePack: Boolean = false,
     onAddLiveMemesPackToWhatsApp: (RealInternetMeme?) -> Unit = {},
     onCopyPackLink: (PackWithStickers) -> Unit = {},
+    onSyncOnlineAndOtherApps: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val carouselItems = remember(activeBanners) {
         activeBanners.map { it.toCarouselBannerItem() }
     }
-    val generalGreetingsPack = remember(packs) {
-        packs.firstOrNull { it.pack.id == "pack_daily_greetings_chat" }
+    val allStickersMasterPack = remember(packs) {
+        packs.firstOrNull { it.pack.id == StickerRepository.ALL_STICKERS_MASTER_PACK_ID }
     }
-    val showPinnedGeneralGreetings = remember(generalGreetingsPack, searchQuery, selectedFilter) {
-        generalGreetingsPack != null &&
+    val showPinnedMasterPack = remember(allStickersMasterPack, searchQuery, selectedFilter) {
+        allStickersMasterPack != null &&
             searchQuery.isBlank() &&
-            selectedFilter in listOf(DiscoverFilter.ALL, DiscoverFilter.FOR_YOU, DiscoverFilter.GREETINGS)
+            selectedFilter in listOf(DiscoverFilter.ALL, DiscoverFilter.FOR_YOU)
     }
     val archivedLivePacks = remember(packs) {
         packs.filter { p ->
@@ -173,14 +176,14 @@ fun DiscoverScreen(
     val archivedLivePackIds = remember(archivedLivePacks) {
         archivedLivePacks.map { it.pack.id }.toSet()
     }
-    val remainingPacks = remember(packs, archivedLivePackIds, showPinnedGeneralGreetings, searchQuery, selectedFilter) {
+    val remainingPacks = remember(packs, archivedLivePackIds, showPinnedMasterPack, searchQuery, selectedFilter) {
         packs.filter { p ->
             val hideAsLiveArchive = searchQuery.isBlank() &&
                 selectedFilter == DiscoverFilter.ALL &&
                 p.pack.id in archivedLivePackIds
-            val hideAsPinnedGreetings = showPinnedGeneralGreetings &&
-                p.pack.id == "pack_daily_greetings_chat"
-            !hideAsLiveArchive && !hideAsPinnedGreetings
+            val hideAsPinnedMaster = showPinnedMasterPack &&
+                p.pack.id == StickerRepository.ALL_STICKERS_MASTER_PACK_ID
+            !hideAsLiveArchive && !hideAsPinnedMaster
         }
     }
 
@@ -236,12 +239,12 @@ fun DiscoverScreen(
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = CarbonSurface,
-                        unfocusedContainerColor = CarbonSurface,
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                         focusedBorderColor = WhatsAppEmerald,
-                        unfocusedBorderColor = OutlineCarbon,
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                     )
                 )
             }
@@ -282,13 +285,94 @@ fun DiscoverScreen(
                 }
             }
 
-            // Pinned #1 Essential Pack: General Greetings & Daily Chat at the very top of Sticker Packs listing
-            if (showPinnedGeneralGreetings && generalGreetingsPack != null) {
-                item(key = "pinned_top_general_greetings_header") {
+            // One-Tap Online Sources + Installed WhatsApp Sticker Apps Auto-Sync Banner
+            if (searchQuery.isBlank()) {
+                item(key = "online_and_apps_sync_banner") {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sync_online_and_apps_card"),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(ElectricCyan.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CloudSync,
+                                        contentDescription = null,
+                                        tint = ElectricCyan,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "Online & Other WA Apps Sync",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Auto-fetch Hindi Pack 7, Greetings, web stores & installed WA sticker apps",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = onSyncOnlineAndOtherApps,
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .testTag("sync_online_apps_btn"),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ElectricCyan,
+                                    contentColor = Color(0xFF031F24)
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Sync Now",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Pinned #1 Master Pack: Full-App All Stickers Mega Pack (auto-updates with every new sticker!)
+            if (showPinnedMasterPack && allStickersMasterPack != null) {
+                item(key = "pinned_top_master_pack_header") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("pinned_general_greetings_section"),
+                            .testTag("pinned_all_stickers_master_section"),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -298,19 +382,19 @@ fun DiscoverScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.WavingHand,
+                                imageVector = Icons.Default.AllInclusive,
                                 contentDescription = null,
                                 tint = WhatsAppEmerald,
                                 modifier = Modifier.size(20.dp)
                             )
                             Column {
                                 Text(
-                                    text = "#1 Top Essential Pack • General Greetings",
+                                    text = "#1 Full-App Mega Pack • All Stickers",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White
+                                    color = MaterialTheme.colorScheme.onBackground
                                 )
                                 Text(
-                                    text = "Assalamualaikum, Walaikum Assalam, I Love U, JazakAllah, Good Morning & more",
+                                    text = "Auto-includes every sticker in the app + all new stickers • Export to WhatsApp in 30-sticker parts",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = WhatsAppEmerald,
                                     maxLines = 1,
@@ -324,7 +408,7 @@ fun DiscoverScreen(
                             border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.5f))
                         ) {
                             Text(
-                                text = "TOP PACK",
+                                text = "MEGA PACK",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
                                 color = WhatsAppEmerald,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -333,18 +417,18 @@ fun DiscoverScreen(
                     }
                 }
 
-                item(key = "pinned_top_general_greetings_card") {
+                item(key = "pinned_top_master_pack_card") {
                     StickerPackCard(
-                        packWithStickers = generalGreetingsPack,
-                        downloadProgress = downloadProgressMap[generalGreetingsPack.pack.id],
+                        packWithStickers = allStickersMasterPack,
+                        downloadProgress = downloadProgressMap[allStickersMasterPack.pack.id],
                         playingStickerId = playingStickerId,
-                        onOpenPack = { onOpenPack(generalGreetingsPack.pack.id) },
-                        onAddToWhatsApp = { onAddToWhatsApp(generalGreetingsPack) },
-                        onDownloadOffline = { onDownloadOffline(generalGreetingsPack.pack.id) },
+                        onOpenPack = { onOpenPack(allStickersMasterPack.pack.id) },
+                        onAddToWhatsApp = { onAddToWhatsApp(allStickersMasterPack) },
+                        onDownloadOffline = { onDownloadOffline(allStickersMasterPack.pack.id) },
                         onStickerTap = onStickerTap,
                         favoriteStickerIds = favoriteStickerIds,
                         onToggleFavorite = onToggleFavorite,
-                        onCopyPackLink = { onCopyPackLink(generalGreetingsPack) }
+                        onCopyPackLink = { onCopyPackLink(allStickersMasterPack) }
                     )
                 }
             }
@@ -378,7 +462,7 @@ fun DiscoverScreen(
                                 Text(
                                     text = "Saved Live Internet Packs (${archivedLivePacks.size})",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White
+                                    color = MaterialTheme.colorScheme.onBackground
                                 )
                                 Text(
                                     text = "Previous & auto-packed live stickers ready to Add to WhatsApp",
@@ -476,14 +560,14 @@ fun DiscoverScreen(
                                     selectedContainerColor = WhatsAppEmerald,
                                     selectedLabelColor = Color(0xFF04210F),
                                     selectedLeadingIconColor = Color(0xFF04210F),
-                                    containerColor = CarbonSurface,
+                                    containerColor = MaterialTheme.colorScheme.surface,
                                     labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     iconColor = if (filter == DiscoverFilter.FAVORITES) HyperMagenta else CyberGold
                                 ),
                                 border = FilterChipDefaults.filterChipBorder(
                                     enabled = true,
                                     selected = selected,
-                                    borderColor = OutlineCarbon,
+                                    borderColor = MaterialTheme.colorScheme.outlineVariant,
                                     selectedBorderColor = WhatsAppEmerald
                                 )
                             )
@@ -495,7 +579,7 @@ fun DiscoverScreen(
                         Surface(
                             onClick = { sortMenuExpanded = true },
                             shape = RoundedCornerShape(14.dp),
-                            color = ElevatedCarbon,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
                             border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.65f)),
                             modifier = Modifier
                                 .height(36.dp)
@@ -515,7 +599,7 @@ fun DiscoverScreen(
                                 Text(
                                     text = selectedSortOrder.label,
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1
                                 )
                                 Icon(
@@ -530,8 +614,8 @@ fun DiscoverScreen(
                         DropdownMenu(
                             expanded = sortMenuExpanded,
                             onDismissRequest = { sortMenuExpanded = false },
-                            containerColor = CarbonSurface,
-                            border = BorderStroke(1.dp, OutlineCarbon),
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.testTag("sort_by_dropdown_menu")
                         ) {
                             StickerSortOrder.entries.forEach { order ->
@@ -543,7 +627,7 @@ fun DiscoverScreen(
                                             style = MaterialTheme.typography.bodyMedium.copy(
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                             ),
-                                            color = if (isSelected) WhatsAppEmerald else Color.White
+                                            color = if (isSelected) WhatsAppEmerald else MaterialTheme.colorScheme.onSurface
                                         )
                                     },
                                     trailingIcon = {
@@ -593,7 +677,7 @@ fun DiscoverScreen(
                             "${selectedFilter.label} Stickers (${filteredStickers.size})"
                         },
                         style = MaterialTheme.typography.titleLarge,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
                         text = "Tap to preview • ♥ Favorite",
@@ -609,8 +693,8 @@ fun DiscoverScreen(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(18.dp),
-                        color = CarbonSurface,
-                        border = BorderStroke(1.dp, OutlineCarbon)
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Column(
                             modifier = Modifier
@@ -632,13 +716,13 @@ fun DiscoverScreen(
                                     "No stickers match this filter"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = if (selectedFilter == DiscoverFilter.FAVORITES) {
                                     "Tap the heart icon on any sticker card to save it to your cloud favorites."
                                 } else {
-                                    "Try switching category chips above or create one in AI Studio."
+                                    "Tap Sync Now above to pull fresh online & installed WA sticker packs!"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -686,39 +770,39 @@ fun DiscoverScreen(
                 ) {
                     Text(
                         text = if (selectedFilter == DiscoverFilter.ALL) {
-                            "Real Photo & Voiced Packs"
+                            "Online, Avatar & WA App Packs"
                         } else {
                             "${selectedFilter.label} Packs (${packs.size})"
                         },
                         style = MaterialTheme.typography.titleLarge,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                            imageVector = Icons.Default.CloudSync,
                             contentDescription = null,
-                            tint = CyberGold,
+                            tint = WhatsAppEmerald,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Tap for SFX!",
+                            text = "Real Packs",
                             style = MaterialTheme.typography.labelMedium,
-                            color = CyberGold
+                            color = WhatsAppEmerald
                         )
                     }
                 }
             }
 
-            if (remainingPacks.isEmpty() && archivedLivePacks.isEmpty() && !showPinnedGeneralGreetings) {
+            if (remainingPacks.isEmpty() && archivedLivePacks.isEmpty() && !showPinnedMasterPack) {
                 item(key = "empty_discover") {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(22.dp),
-                        color = CarbonSurface,
-                        border = BorderStroke(1.dp, OutlineCarbon)
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Column(
                             modifier = Modifier
@@ -728,30 +812,38 @@ fun DiscoverScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.AutoAwesome,
+                                imageVector = Icons.Default.CloudSync,
                                 contentDescription = null,
                                 tint = CyberGold,
                                 modifier = Modifier.size(40.dp)
                             )
                             Text(
-                                text = "No matching sticker packs yet",
+                                text = "Syncing real sticker packs...",
                                 style = MaterialTheme.typography.titleLarge,
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Generate your own custom pack in AI Studio or save a live meme above!",
+                                text = "Pull real online packs (Hindi Pack 7, Greetings, Funny) & installed WhatsApp sticker apps now.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Button(
-                                onClick = onNavigateToStudio,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = WhatsAppEmerald,
-                                    contentColor = Color(0xFF04210F)
-                                )
-                            ) {
-                                Text("Open AI Studio", style = MaterialTheme.typography.labelLarge)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = onSyncOnlineAndOtherApps,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = WhatsAppEmerald,
+                                        contentColor = Color(0xFF04210F)
+                                    )
+                                ) {
+                                    Text("Sync Online Packs", style = MaterialTheme.typography.labelLarge)
+                                }
+                                OutlinedButton(
+                                    onClick = onNavigateToStudio,
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text("AI Studio", style = MaterialTheme.typography.labelLarge)
+                                }
                             }
                         }
                     }
@@ -791,7 +883,7 @@ private fun PickedForYouSection(
             .fillMaxWidth()
             .testTag("picked_for_you_section"),
         shape = RoundedCornerShape(22.dp),
-        color = CarbonSurface,
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.42f))
     ) {
         Column(
@@ -801,7 +893,7 @@ private fun PickedForYouSection(
                     Brush.verticalGradient(
                         colors = listOf(
                             WhatsAppEmerald.copy(alpha = 0.10f),
-                            CarbonSurface
+                            MaterialTheme.colorScheme.surface
                         )
                     )
                 )
@@ -836,7 +928,7 @@ private fun PickedForYouSection(
                         Text(
                             text = "Picked For You",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = if (selectedInterestTopics.isEmpty()) {
@@ -852,7 +944,7 @@ private fun PickedForYouSection(
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = ElevatedCarbon,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.45f))
                 ) {
                     Row(
@@ -912,13 +1004,13 @@ private fun PickedForYouSection(
                             selectedContainerColor = CyberGold,
                             selectedLabelColor = Color(0xFF1A1200),
                             selectedLeadingIconColor = Color(0xFF1A1200),
-                            containerColor = ElevatedCarbon,
-                            labelColor = Color.White.copy(alpha = 0.85f)
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            labelColor = MaterialTheme.colorScheme.onSurface
                         ),
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
                             selected = selected,
-                            borderColor = OutlineCarbon,
+                            borderColor = MaterialTheme.colorScheme.outlineVariant,
                             selectedBorderColor = CyberGold
                         )
                     )
@@ -953,7 +1045,7 @@ private fun PickedForYouSection(
                         )
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = ElevatedCarbon,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
                             border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.4f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -986,7 +1078,7 @@ private fun RecentlyUsedStickersSection(
             .fillMaxWidth()
             .testTag("recently_used_section"),
         shape = RoundedCornerShape(20.dp),
-        color = CarbonSurface,
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.35f))
     ) {
         Column(
@@ -1013,7 +1105,7 @@ private fun RecentlyUsedStickersSection(
                     Text(
                         text = "Recently Used",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
                 Text(
@@ -1096,7 +1188,7 @@ private fun LiveRealInternetMemesSection(
                             "Live Internet Stickers"
                         },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1202,8 +1294,8 @@ private fun LiveRealInternetMemesSection(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                color = CarbonSurface,
-                border = BorderStroke(1.dp, OutlineCarbon)
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
@@ -1221,16 +1313,20 @@ private fun LiveRealInternetMemesSection(
                 }
             }
         } else {
+            var failedMemeIds by remember(memes) { mutableStateOf<Set<String>>(emptySet()) }
+            val visibleMemes = remember(memes, failedMemeIds) {
+                memes.filter { it.id !in failedMemeIds }.take(20)
+            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(memes.take(20), key = { it.id }) { meme ->
+                items(visibleMemes, key = { it.id }) { meme ->
                     val isSaving = savingMemeId == meme.id
                     Card(
                         modifier = Modifier
                             .width(172.dp)
                             .testTag("real_meme_card_${meme.id}"),
                         shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = CarbonSurface),
-                        border = BorderStroke(1.dp, OutlineCarbon)
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Column(
                             modifier = Modifier.padding(8.dp),
@@ -1241,20 +1337,39 @@ private fun LiveRealInternetMemesSection(
                                     .fillMaxWidth()
                                     .height(132.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(ElevatedCarbon)
+                                    .background(Color.Transparent)
                                     .clickable { onPreviewMeme(meme) }
                                     .testTag("real_meme_preview_tap_${meme.id}")
                             ) {
-                                AsyncImage(
+                                SubcomposeAsyncImage(
                                     model = ImageRequest.Builder(context)
                                         .data(meme.imageUrl)
-                                        .placeholder(R.drawable.meme_shocked_bro_1795778955452)
-                                        .error(R.drawable.meme_shocked_bro_1795778955452)
-                                        .fallback(R.drawable.meme_shocked_bro_1795778955452)
-                                        .crossfade(true)
+                                        .size(320)
+                                        .memoryCachePolicy(CachePolicy.ENABLED)
+                                        .diskCachePolicy(CachePolicy.ENABLED)
+                                        .crossfade(false)
                                         .build(),
                                     contentDescription = meme.title,
                                     contentScale = ContentScale.Crop,
+                                    loading = {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(22.dp),
+                                                strokeWidth = 2.dp,
+                                                color = ElectricCyan
+                                            )
+                                        }
+                                    },
+                                    onError = {
+                                        if (meme.id !in failedMemeIds) {
+                                            failedMemeIds = failedMemeIds + meme.id
+                                        }
+                                    },
                                     modifier = Modifier.fillMaxSize()
                                 )
                                 Surface(
@@ -1293,7 +1408,7 @@ private fun LiveRealInternetMemesSection(
                             Text(
                                 text = meme.title,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1367,7 +1482,7 @@ private fun HeroBannerCard(
             .fillMaxWidth()
             .height(232.dp)
             .clip(RoundedCornerShape(24.dp))
-            .background(ElevatedCarbon)
+            .background(ObsidianBg)
             .clickable(enabled = featuredSticker != null) {
                 featuredSticker?.let(onPreviewFeaturedSticker)
             }

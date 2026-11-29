@@ -67,8 +67,60 @@ data class AppUpdateInfo(
 object AppUpdateChecker {
 
     const val OFFICIAL_WEBSITE_URL = "https://sigmaog-wa-stickers.vercel.app/"
+    const val PRIMARY_GITHUB_APK_URL =
+        "https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk"
+    const val CDN_MIRROR_APK_URL =
+        "https://ghfast.top/https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/download/latest/SigmaOG-WA-Stickers.apk"
+    const val GITHUB_RELEASES_PAGE_URL =
+        "https://github.com/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest"
     private const val GITHUB_LATEST_RELEASE_API =
         "https://api.github.com/repos/sigmatrickspk-tech/SIGMAOG-WA-STICKERS/releases/latest"
+
+    /**
+     * Checks whether the primary GitHub download URL is reachable and automatically fails over
+     * to the fast CDN mirror or Releases page if GitHub is blocked or returning errors.
+     */
+    suspend fun resolveHealthyApkMirror(primaryUrl: String = PRIMARY_GITHUB_APK_URL): String =
+        withContext(Dispatchers.IO) {
+            val candidates = listOf(primaryUrl, CDN_MIRROR_APK_URL, GITHUB_RELEASES_PAGE_URL).distinct()
+            for (candidate in candidates) {
+                val safe = SecurityUtils.validateSafeHttpsUrl(candidate) ?: continue
+                val startMs = System.currentTimeMillis()
+                val ok = runCatching {
+                    val conn = (URL(safe).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "HEAD"
+                        connectTimeout = 3_000
+                        readTimeout = 3_500
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "SigmaOGStickers/3.0")
+                    }
+                    try {
+                        val code = conn.responseCode
+                        DownloadPerformanceMonitor.recordAttempt(
+                            sourceTag = "APK Mirror Check",
+                            url = safe,
+                            latencyMs = System.currentTimeMillis() - startMs,
+                            succeeded = code in 200..399,
+                            httpCode = code,
+                            errorMessage = if (code in 200..399) null else "HTTP $code"
+                        )
+                        code in 200..399
+                    } finally {
+                        conn.disconnect()
+                    }
+                }.onFailure { err ->
+                    DownloadPerformanceMonitor.recordAttempt(
+                        sourceTag = "APK Mirror Check",
+                        url = safe,
+                        latencyMs = System.currentTimeMillis() - startMs,
+                        succeeded = false,
+                        errorMessage = err.localizedMessage ?: err.javaClass.simpleName
+                    )
+                }.getOrDefault(false)
+                if (ok) return@withContext safe
+            }
+            GITHUB_RELEASES_PAGE_URL
+        }
 
     fun getInstalledVersion(context: Context): Pair<Int, String> {
         return runCatching {

@@ -1,7 +1,5 @@
 package com.example.ui.screens
 
-import android.Manifest
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -31,17 +29,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCut
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -61,10 +57,10 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,16 +74,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
-import androidx.core.content.ContextCompat
-import com.example.audio.MemeSoundEffect
-import com.example.audio.RealMemeAudioEngine
 import com.example.data.AvatarEmotionTemplate
+import com.example.data.EditorTextPosition
 import com.example.data.PackWithStickers
 import com.example.data.StickerAiStyle
 import com.example.data.StickerAnimationStyle
@@ -95,20 +89,17 @@ import com.example.data.StickerCutoutShape
 import com.example.ui.AiImageGenUiState
 import com.example.ui.AvatarMakerUiState
 import com.example.ui.VinglishIdeasUiState
-import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CyberGold
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.ElevatedCarbon
 import com.example.ui.theme.HyperMagenta
-import com.example.ui.theme.OutlineCarbon
 import com.example.ui.theme.WhatsAppEmerald
 
 private val quickAiPrompts = listOf(
     "Cool desi cat sipping masala chai wearing neon shades",
-    "Funny Pakistani cricket fan celebrating a giant sixer",
-    "Sigma sunglasses boss holding biryani plate",
-    "Expressive cartoon bro laughing on smartphone"
+    "Funny cricket fan celebrating a giant sixer cartoon",
+    "Cute chibi anime character saying Salam with heart",
+    "3D Pixar style sunglasses boss laughing"
 )
 
 private val textSwatches = listOf(
@@ -116,7 +107,10 @@ private val textSwatches = listOf(
     "#FFB300" to CyberGold,
     "#25D366" to WhatsAppEmerald,
     "#FF3B8D" to HyperMagenta,
-    "#00E5FF" to ElectricCyan
+    "#00E5FF" to ElectricCyan,
+    "#FF5252" to DangerRed,
+    "#FF9100" to Color(0xFFFF9100),
+    "#111318" to Color(0xFF111318)
 )
 
 @Composable
@@ -130,8 +124,6 @@ fun AiStudioScreen(
     isAiAutoCropped: Boolean,
     edgeCropSensitivity: Float,
     lastAutoCropInfo: String?,
-    isRecordingVoice: Boolean,
-    recordedVoicePath: String?,
     onGenerateAiSticker: (String, StickerAiStyle) -> Unit,
     onRemixPhotoWithAi: (StickerAiStyle, String) -> Unit,
     onGenerateVinglishIdeas: (String) -> Unit,
@@ -139,10 +131,6 @@ fun AiStudioScreen(
     onAutoCropBackground: (isAiTab: Boolean, sensitivity: Float) -> Unit,
     onRestoreOriginalBitmap: (isAiTab: Boolean) -> Unit,
     onEdgeSensitivityChange: (Float) -> Unit,
-    onImportRealAudio: (android.net.Uri) -> Unit,
-    onStartVoiceRecord: () -> Unit,
-    onStopVoiceRecord: () -> Unit,
-    onPreviewVoice: (String, String, String) -> Unit,
     onSaveSticker: (
         bitmap: Bitmap,
         targetPackId: String?,
@@ -152,11 +140,10 @@ fun AiStudioScreen(
         captionBottom: String,
         textColorHex: String,
         borderColorHex: String,
-        voiceText: String,
-        voiceAudioPath: String,
         emojis: String,
         animationStyle: StickerAnimationStyle,
-        soundEffectKey: String
+        textPosition: EditorTextPosition,
+        textSizeScale: Float
     ) -> Unit,
     onSaveAndAddToWhatsApp: (
         bitmap: Bitmap,
@@ -167,12 +154,11 @@ fun AiStudioScreen(
         captionBottom: String,
         textColorHex: String,
         borderColorHex: String,
-        voiceText: String,
-        voiceAudioPath: String,
         emojis: String,
         animationStyle: StickerAnimationStyle,
-        soundEffectKey: String
-    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+        textPosition: EditorTextPosition,
+        textSizeScale: Float
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
     initialTab: Int = 0,
     avatarMakerState: AvatarMakerUiState = AvatarMakerUiState.Idle,
     createdAvatarPack: PackWithStickers? = null,
@@ -186,24 +172,22 @@ fun AiStudioScreen(
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(initialTab) } // 0 = Avatar Pack, 1 = Photo, 2 = AI Art
+    var selectedTab by rememberSaveable { mutableIntStateOf(initialTab) } // 0 = Avatar Pack, 1 = Photo Cartoon, 2 = AI Art
     LaunchedEffect(initialTab) {
         selectedTab = initialTab
     }
     var promptText by rememberSaveable { mutableStateOf("") }
-    var selectedAiStyle by rememberSaveable { mutableStateOf(StickerAiStyle.DESI_COMIC) }
-    var selectedShape by rememberSaveable { mutableStateOf(StickerCutoutShape.ROUNDED_BADGE) }
-    var captionTop by rememberSaveable { mutableStateOf("KYA BOLTI PUBLIC") }
-    var captionBottom by rememberSaveable { mutableStateOf("FULL VIBES 🔥") }
-    var voiceScript by rememberSaveable { mutableStateOf("Kya bolti public! Full sigma vibes!") }
+    var selectedAiStyle by rememberSaveable { mutableStateOf(StickerAiStyle.CARTOON_3D) }
+    var selectedShape by rememberSaveable { mutableStateOf(StickerCutoutShape.CLEAN_BORDERLESS) }
+    var captionTop by rememberSaveable { mutableStateOf("") }
+    var captionBottom by rememberSaveable { mutableStateOf("") }
+    var selectedTextPosition by rememberSaveable { mutableStateOf(EditorTextPosition.BOTTOM) }
+    var textSizeScale by rememberSaveable { mutableFloatStateOf(1.0f) }
     var selectedTextColorHex by rememberSaveable { mutableStateOf("#FFFFFF") }
-    var selectedBorderColorHex by rememberSaveable { mutableStateOf("#25D366") }
+    var selectedBorderColorHex by rememberSaveable { mutableStateOf("NONE") }
     var selectedAnimation by rememberSaveable { mutableStateOf(StickerAnimationStyle.BOUNCE) }
-    var selectedSoundEffect by rememberSaveable { mutableStateOf(MemeSoundEffect.AIRHORN_HYPE) }
     var selectedPackId by rememberSaveable { mutableStateOf<String?>(null) }
     var newPackName by rememberSaveable { mutableStateOf("My SigmaOG Pack") }
-
-    val context = LocalContext.current
 
     // Zero-permission Android Photo Picker (Play Policy compliant)
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -211,26 +195,6 @@ fun AiStudioScreen(
     ) { uri ->
         if (uri != null) {
             onPhotoPicked(uri)
-        }
-    }
-
-    // Zero-permission system audio file picker for attaching real MP3/WAV/M4A meme audio
-    val audioPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            onImportRealAudio(uri)
-        }
-    }
-
-    // Runtime RECORD_AUDIO permission for custom voice drops
-    val audioPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            onStartVoiceRecord()
-        } else {
-            onShowMessage("Microphone permission is needed to record a custom voice drop. You can still use Vinglish TTS!")
         }
     }
 
@@ -258,9 +222,9 @@ fun AiStudioScreen(
             item(key = "studio_header") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Sticker Maker Studio",
+                        text = "AI Sticker & Cartoon Studio",
                         style = MaterialTheme.typography.headlineMedium,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         SegmentedButton(
@@ -271,8 +235,8 @@ fun AiStudioScreen(
                             colors = SegmentedButtonDefaults.colors(
                                 activeContainerColor = WhatsAppEmerald,
                                 activeContentColor = Color(0xFF04210F),
-                                inactiveContainerColor = CarbonSurface,
-                                inactiveContentColor = Color.White
+                                inactiveContainerColor = MaterialTheme.colorScheme.surface,
+                                inactiveContentColor = MaterialTheme.colorScheme.onSurface
                             )
                         ) {
                             Text("Avatar Pack", style = MaterialTheme.typography.labelMedium)
@@ -285,11 +249,11 @@ fun AiStudioScreen(
                             colors = SegmentedButtonDefaults.colors(
                                 activeContainerColor = WhatsAppEmerald,
                                 activeContentColor = Color(0xFF04210F),
-                                inactiveContainerColor = CarbonSurface,
-                                inactiveContentColor = Color.White
+                                inactiveContainerColor = MaterialTheme.colorScheme.surface,
+                                inactiveContentColor = MaterialTheme.colorScheme.onSurface
                             )
                         ) {
-                            Text("Photo", style = MaterialTheme.typography.labelMedium)
+                            Text("Photo Cartoon", style = MaterialTheme.typography.labelMedium)
                         }
                         SegmentedButton(
                             selected = selectedTab == 2,
@@ -299,8 +263,8 @@ fun AiStudioScreen(
                             colors = SegmentedButtonDefaults.colors(
                                 activeContainerColor = WhatsAppEmerald,
                                 activeContentColor = Color(0xFF04210F),
-                                inactiveContainerColor = CarbonSurface,
-                                inactiveContentColor = Color.White
+                                inactiveContainerColor = MaterialTheme.colorScheme.surface,
+                                inactiveContentColor = MaterialTheme.colorScheme.onSurface
                             )
                         ) {
                             Text("AI Art", style = MaterialTheme.typography.labelMedium)
@@ -331,17 +295,17 @@ fun AiStudioScreen(
                 item(key = "ai_prompt_card") {
                     Card(
                         shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = CarbonSurface),
-                        border = BorderStroke(1.dp, OutlineCarbon)
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = "Describe Your Sticker",
+                                text = "Describe Any Cartoon, Anime, 3D or Meme Sticker",
                                 style = MaterialTheme.typography.titleLarge,
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             OutlinedTextField(
                                 value = promptText,
@@ -360,19 +324,16 @@ fun AiStudioScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = WhatsAppEmerald,
-                                    unfocusedBorderColor = OutlineCarbon,
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
                                 )
                             )
 
-                            // Quick prompt inspiration chips
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(quickAiPrompts) { suggestion ->
                                     Surface(
                                         shape = RoundedCornerShape(50),
-                                        color = ElevatedCarbon,
-                                        border = BorderStroke(1.dp, OutlineCarbon),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
                                         modifier = Modifier.clickable { promptText = suggestion }
                                     ) {
                                         Text(
@@ -386,9 +347,9 @@ fun AiStudioScreen(
                             }
 
                             Text(
-                                text = "Art Style",
+                                text = "Cartoon & AI Art Style",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(StickerAiStyle.entries) { style ->
@@ -399,7 +360,7 @@ fun AiStudioScreen(
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = HyperMagenta,
                                             selectedLabelColor = Color.White,
-                                            containerColor = ElevatedCarbon,
+                                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
                                             labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     )
@@ -438,19 +399,19 @@ fun AiStudioScreen(
                                     border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.6f)),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberGold)
                                 ) {
-                                    Text("Vinglish AI", style = MaterialTheme.typography.labelLarge)
+                                    Text("Caption AI", style = MaterialTheme.typography.labelLarge)
                                 }
                             }
                         }
                     }
                 }
             } else if (selectedTab == 1) {
-                // TAB 1: PHOTO TO STICKER STUDIO
+                // TAB 1: PHOTO TO CARTOON & STICKER STUDIO
                 item(key = "photo_picker_card") {
                     Card(
                         shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = CarbonSurface),
-                        border = BorderStroke(1.dp, OutlineCarbon)
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -458,17 +419,36 @@ fun AiStudioScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "Create Custom Sticker From Your Photo",
+                                text = "Turn Your Photo Into Cartoon / Anime / 3D Sticker",
                                 style = MaterialTheme.typography.titleLarge,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Text(
-                                text = "Pick any photo securely with Android Photo Picker, apply die-cut outlines, Vinglish captions & your own voice!",
+                                text = "Pick any photo, select a cartoon style below, and tap Convert to Cartoon — then customize text, placement & color!",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.fillMaxWidth()
                             )
+
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(StickerAiStyle.entries) { style ->
+                                    FilterChip(
+                                        selected = selectedAiStyle == style,
+                                        onClick = { selectedAiStyle = style },
+                                        label = { Text(style.label) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = HyperMagenta,
+                                            selectedLabelColor = Color.White,
+                                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    )
+                                }
+                            }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -499,19 +479,22 @@ fun AiStudioScreen(
                                 }
 
                                 if (pickedPhotoBitmap != null) {
-                                    OutlinedButton(
+                                    Button(
                                         onClick = { onRemixPhotoWithAi(selectedAiStyle, promptText) },
                                         enabled = aiImageState !is AiImageGenUiState.Loading,
                                         modifier = Modifier
+                                            .weight(1f)
                                             .height(48.dp)
                                             .testTag("ai_remix_photo_btn"),
                                         shape = RoundedCornerShape(14.dp),
-                                        border = BorderStroke(1.dp, HyperMagenta.copy(alpha = 0.7f)),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = HyperMagenta)
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = HyperMagenta,
+                                            contentColor = Color.White
+                                        )
                                     ) {
                                         Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("AI Cartoonize", style = MaterialTheme.typography.labelLarge)
+                                        Text("Convert to Cartoon", style = MaterialTheme.typography.labelLarge)
                                     }
                                 }
                             }
@@ -525,8 +508,8 @@ fun AiStudioScreen(
             item(key = "live_preview_card") {
                 Card(
                     shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = CarbonSurface),
-                    border = BorderStroke(1.dp, OutlineCarbon)
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
                 ) {
                     Column(
                         modifier = Modifier
@@ -541,7 +524,7 @@ fun AiStudioScreen(
                                     modifier = Modifier
                                         .size(220.dp)
                                         .clip(RoundedCornerShape(24.dp))
-                                        .background(ElevatedCarbon),
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Column(
@@ -553,7 +536,7 @@ fun AiStudioScreen(
                                         Text(
                                             text = aiImageState.statusLabel,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = Color.White,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             textAlign = TextAlign.Center
                                         )
                                     }
@@ -569,7 +552,7 @@ fun AiStudioScreen(
                                     Text(
                                         text = aiImageState.message,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = Color(0xFFFFB4B4),
+                                        color = DangerRed,
                                         modifier = Modifier.padding(12.dp)
                                     )
                                 }
@@ -578,6 +561,8 @@ fun AiStudioScreen(
                         }
 
                         if (activeBitmap != null && aiImageState !is AiImageGenUiState.Loading) {
+                            val showBorder = selectedShape != StickerCutoutShape.CLEAN_BORDERLESS &&
+                                !selectedBorderColorHex.equals("NONE", ignoreCase = true)
                             val borderColor = remember(selectedBorderColorHex) {
                                 runCatching { Color(android.graphics.Color.parseColor(selectedBorderColorHex)) }
                                     .getOrDefault(Color.White)
@@ -587,35 +572,31 @@ fun AiStudioScreen(
                                     .getOrDefault(Color.White)
                             }
                             val clipShape = when (selectedShape) {
+                                StickerCutoutShape.CLEAN_BORDERLESS -> RoundedCornerShape(12.dp)
                                 StickerCutoutShape.CIRCLE -> CircleShape
                                 StickerCutoutShape.SQUIRCLE -> RoundedCornerShape(48.dp)
                                 StickerCutoutShape.ROUNDED_BADGE -> RoundedCornerShape(28.dp)
                                 StickerCutoutShape.HEXAGON -> RoundedCornerShape(36.dp)
                                 StickerCutoutShape.FULL_FRAME -> RoundedCornerShape(12.dp)
                             }
+                            val previewFontSize = (18f * textSizeScale).sp
 
                             Box(
                                 modifier = Modifier
                                     .size(220.dp)
                                     .clip(clipShape)
-                                    .border(5.dp, borderColor, clipShape)
-                                    .clickable {
-                                        onPreviewVoice(
-                                            voiceScript,
-                                            recordedVoicePath.orEmpty(),
-                                            selectedSoundEffect.key
-                                        )
-                                    }
+                                    .then(
+                                        if (showBorder) Modifier.border(5.dp, borderColor, clipShape) else Modifier
+                                    )
                                     .testTag("studio_live_preview_box"),
                                 contentAlignment = Alignment.Center
                             ) {
-                                // Subtle transparency checkerboard so auto-cropped transparent backgrounds are clearly visible
                                 Canvas(modifier = Modifier.fillMaxSize()) {
                                     val tile = 14.dp.toPx()
                                     val cols = (size.width / tile).toInt() + 1
                                     val rows = (size.height / tile).toInt() + 1
-                                    val lightTile = Color(0xFF282E3A)
-                                    val darkTile = Color(0xFF1A1E27)
+                                    val lightTile = Color(0x228899AA)
+                                    val darkTile = Color(0x11445566)
                                     for (r in 0 until rows) {
                                         for (c in 0 until cols) {
                                             drawRect(
@@ -629,7 +610,7 @@ fun AiStudioScreen(
                                 Image(
                                     bitmap = activeBitmap.asImageBitmap(),
                                     contentDescription = "Sticker canvas preview",
-                                    contentScale = if (isActiveAutoCropped) ContentScale.Fit else ContentScale.Crop,
+                                    contentScale = if (isActiveAutoCropped || selectedShape == StickerCutoutShape.CLEAN_BORDERLESS) ContentScale.Fit else ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
                                 if (isAutoCropping) {
@@ -642,37 +623,64 @@ fun AiStudioScreen(
                                         CircularProgressIndicator(color = ElectricCyan)
                                     }
                                 }
-                                if (captionTop.isNotBlank()) {
+                                if (captionTop.isNotBlank() && captionBottom.isNotBlank()) {
                                     Text(
                                         text = captionTop.uppercase(),
-                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = previewFontSize
+                                        ),
                                         color = textColor,
                                         textAlign = TextAlign.Center,
                                         modifier = Modifier
                                             .align(Alignment.TopCenter)
                                             .fillMaxWidth()
-                                            .background(Color(0x990B0E14))
-                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                            .background(Color(0x880B0E14))
+                                            .padding(horizontal = 8.dp, vertical = 5.dp)
                                     )
-                                }
-                                if (captionBottom.isNotBlank()) {
                                     Text(
                                         text = captionBottom.uppercase(),
-                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = previewFontSize
+                                        ),
                                         color = textColor,
                                         textAlign = TextAlign.Center,
                                         modifier = Modifier
                                             .align(Alignment.BottomCenter)
                                             .fillMaxWidth()
-                                            .background(Color(0xB30B0E14))
-                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                            .background(Color(0x990B0E14))
+                                            .padding(horizontal = 8.dp, vertical = 5.dp)
                                     )
+                                } else {
+                                    val singleCaption = captionTop.trim().ifBlank { captionBottom.trim() }
+                                    if (singleCaption.isNotBlank()) {
+                                        val align = when (selectedTextPosition) {
+                                            EditorTextPosition.TOP -> Alignment.TopCenter
+                                            EditorTextPosition.CENTER -> Alignment.Center
+                                            EditorTextPosition.BOTTOM -> Alignment.BottomCenter
+                                        }
+                                        Text(
+                                            text = singleCaption.uppercase(),
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = previewFontSize
+                                            ),
+                                            color = textColor,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier
+                                                .align(align)
+                                                .fillMaxWidth()
+                                                .background(Color(0x990B0E14))
+                                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                             }
                             Text(
-                                text = "Tap sticker preview to test ${selectedSoundEffect.displayName} & voice",
+                                text = if (showBorder) "Bordered preview • 512×512 WebP" else "Clean borderless preview • 512×512 transparent WebP",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = CyberGold,
+                                color = WhatsAppEmerald,
                                 textAlign = TextAlign.Center
                             )
                         } else if (aiImageState !is AiImageGenUiState.Loading) {
@@ -680,8 +688,8 @@ fun AiStudioScreen(
                                 modifier = Modifier
                                     .size(180.dp)
                                     .clip(RoundedCornerShape(24.dp))
-                                    .background(ElevatedCarbon)
-                                    .border(1.dp, OutlineCarbon, RoundedCornerShape(24.dp)),
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(24.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(
@@ -689,17 +697,17 @@ fun AiStudioScreen(
                                     modifier = Modifier.padding(16.dp)
                                 ) {
                                     Icon(
-                                        imageVector = if (selectedTab == 0) Icons.Default.AutoAwesome else Icons.Default.AddPhotoAlternate,
+                                        imageVector = if (isAiTab) Icons.Default.AutoAwesome else Icons.Default.AddPhotoAlternate,
                                         contentDescription = null,
                                         tint = WhatsAppEmerald,
                                         modifier = Modifier.size(38.dp)
                                     )
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Text(
-                                        text = if (selectedTab == 0) {
-                                            "Your AI sticker appears here"
+                                        text = if (isAiTab) {
+                                            "Your AI cartoon sticker appears here"
                                         } else {
-                                            "Pick a photo to turn into a sticker"
+                                            "Pick a photo & convert to cartoon"
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -722,7 +730,7 @@ fun AiStudioScreen(
                     }
                     Card(
                         shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = CarbonSurface),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(
                             1.dp,
                             if (isActiveAutoCropped) WhatsAppEmerald.copy(alpha = 0.65f) else ElectricCyan.copy(alpha = 0.45f)
@@ -751,7 +759,7 @@ fun AiStudioScreen(
                                         Text(
                                             text = "Edge-Detection Auto-Crop",
                                             style = MaterialTheme.typography.titleMedium,
-                                            color = Color.White
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
                                             text = lastAutoCropInfo ?: "Automatically detects subject edges & removes background",
@@ -762,10 +770,10 @@ fun AiStudioScreen(
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(50),
-                                    color = if (isActiveAutoCropped) WhatsAppEmerald.copy(alpha = 0.18f) else ElevatedCarbon,
+                                    color = if (isActiveAutoCropped) WhatsAppEmerald.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
                                     border = BorderStroke(
                                         1.dp,
-                                        if (isActiveAutoCropped) WhatsAppEmerald else OutlineCarbon
+                                        if (isActiveAutoCropped) WhatsAppEmerald else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
                                     )
                                 ) {
                                     Text(
@@ -786,7 +794,7 @@ fun AiStudioScreen(
                                     Text(
                                         text = "Edge Sensitivity ($sensitivityLabel)",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = Color.White
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
                                         text = "${(edgeCropSensitivity * 100f).roundToInt()}%",
@@ -804,7 +812,7 @@ fun AiStudioScreen(
                                     colors = SliderDefaults.colors(
                                         thumbColor = ElectricCyan,
                                         activeTrackColor = ElectricCyan,
-                                        inactiveTrackColor = OutlineCarbon
+                                        inactiveTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                                     )
                                 )
                             }
@@ -877,7 +885,7 @@ fun AiStudioScreen(
                 item(key = "vinglish_ideas_card") {
                     Card(
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = CarbonSurface),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.45f))
                     ) {
                         Column(
@@ -885,7 +893,7 @@ fun AiStudioScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "AI Vinglish Meme Captions (Tap to Apply)",
+                                text = "AI Caption Ideas (Tap to Apply)",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = CyberGold
                             )
@@ -896,7 +904,7 @@ fun AiStudioScreen(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         CircularProgressIndicator(modifier = Modifier.size(20.dp), color = CyberGold, strokeWidth = 2.dp)
-                                        Text("Cooking fresh Vinglish lines...", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                                        Text("Generating fresh caption ideas...", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                                     }
                                 }
                                 is VinglishIdeasUiState.Error -> {
@@ -906,15 +914,13 @@ fun AiStudioScreen(
                                     vinglishIdeasState.ideas.forEach { idea ->
                                         Surface(
                                             shape = RoundedCornerShape(14.dp),
-                                            color = ElevatedCarbon,
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clickable {
                                                     captionTop = idea.captionTop
                                                     captionBottom = idea.captionBottom
-                                                    voiceScript = idea.voiceScript
                                                     selectedAnimation = idea.animationStyle
-                                                    onPreviewVoice(idea.voiceScript, "", selectedSoundEffect.key)
                                                 }
                                         ) {
                                             Row(
@@ -926,12 +932,7 @@ fun AiStudioScreen(
                                                     Text(
                                                         text = "${idea.captionTop} • ${idea.captionBottom}",
                                                         style = MaterialTheme.typography.titleMedium,
-                                                        color = Color.White
-                                                    )
-                                                    Text(
-                                                        text = "🔊 \"${idea.voiceScript}\"",
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        color = CyberGold
+                                                        color = MaterialTheme.colorScheme.onSurface
                                                     )
                                                 }
                                                 Text(idea.emojis.split(",").firstOrNull() ?: "🔥")
@@ -946,28 +947,28 @@ fun AiStudioScreen(
                 }
             }
 
-            // CUSTOMIZE VINGLISH TEXT, DIE-CUT SHAPE, VOICE & ANIMATION
+            // CUSTOMIZE TEXT, PLACEMENT, TEXT COLOR, SIZE & CLEAN BORDERLESS / CUTOUT
             item(key = "customize_card") {
                 Card(
                     shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = CarbonSurface),
-                    border = BorderStroke(1.dp, OutlineCarbon)
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "Customize Vinglish Text, Voice & FX",
+                            text = "Customize Text, Placement, Color & Style",
                             style = MaterialTheme.typography.titleLarge,
-                            color = Color.White
+                            color = MaterialTheme.colorScheme.onSurface
                         )
 
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedTextField(
                                 value = captionTop,
                                 onValueChange = { captionTop = it },
-                                label = { Text("Top Text") },
+                                label = { Text("Top / Main Text") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .weight(1f)
@@ -977,7 +978,7 @@ fun AiStudioScreen(
                             OutlinedTextField(
                                 value = captionBottom,
                                 onValueChange = { captionBottom = it },
-                                label = { Text("Bottom Text") },
+                                label = { Text("Bottom Text (Opt)") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .weight(1f)
@@ -986,13 +987,97 @@ fun AiStudioScreen(
                             )
                         }
 
-                        // Die-cut shape selector
-                        Text("Die-Cut Shape", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                        // Text Placement (Top / Center / Bottom)
+                        Text("Text Placement", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            EditorTextPosition.entries.forEachIndexed { idx, pos ->
+                                SegmentedButton(
+                                    selected = selectedTextPosition == pos,
+                                    onClick = { selectedTextPosition = pos },
+                                    shape = SegmentedButtonDefaults.itemShape(idx, EditorTextPosition.entries.size),
+                                    modifier = Modifier.testTag("text_pos_${pos.name.lowercase()}"),
+                                    colors = SegmentedButtonDefaults.colors(
+                                        activeContainerColor = WhatsAppEmerald,
+                                        activeContentColor = Color(0xFF04210F),
+                                        inactiveContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        inactiveContentColor = MaterialTheme.colorScheme.onSurface
+                                    )
+                                ) {
+                                    Text(pos.label, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+
+                        // Text Size slider
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Text Size", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                                Text(
+                                    text = "${(textSizeScale * 100f).roundToInt()}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = WhatsAppEmerald
+                                )
+                            }
+                            Slider(
+                                value = textSizeScale,
+                                onValueChange = { textSizeScale = it },
+                                valueRange = 0.7f..1.45f,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("studio_text_size_slider"),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = WhatsAppEmerald,
+                                    activeTrackColor = WhatsAppEmerald
+                                )
+                            )
+                        }
+
+                        // Text Color swatches
+                        Text("Text Color", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(textSwatches) { (hex, color) ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(color)
+                                        .border(
+                                            width = if (selectedTextColorHex == hex) 3.dp else 1.dp,
+                                            color = if (selectedTextColorHex == hex) CyberGold else MaterialTheme.colorScheme.outline,
+                                            shape = CircleShape
+                                        )
+                                        .clickable { selectedTextColorHex = hex }
+                                        .testTag("text_color_$hex"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (selectedTextColorHex == hex) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = "Selected text color",
+                                            tint = if (hex == "#111318") Color.White else Color.Black,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Cutout Shape (Clean Borderless by default)
+                        Text("Cutout Style", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(StickerCutoutShape.entries) { shape ->
                                 FilterChip(
                                     selected = selectedShape == shape,
-                                    onClick = { selectedShape = shape },
+                                    onClick = {
+                                        selectedShape = shape
+                                        if (shape == StickerCutoutShape.CLEAN_BORDERLESS) {
+                                            selectedBorderColorHex = "NONE"
+                                        }
+                                    },
                                     label = { Text(shape.label) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = WhatsAppEmerald,
@@ -1002,43 +1087,57 @@ fun AiStudioScreen(
                             }
                         }
 
-                        // Text & Outline color swatches
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Sticker Outline Color", style = MaterialTheme.typography.labelLarge, color = Color.White)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                textSwatches.forEach { (hex, color) ->
-                                    Box(
-                                        modifier = Modifier
-                                            .size(30.dp)
-                                            .clip(CircleShape)
-                                            .background(color)
-                                            .border(
-                                                width = if (selectedBorderColorHex == hex) 3.dp else 1.dp,
-                                                color = if (selectedBorderColorHex == hex) CyberGold else OutlineCarbon,
-                                                shape = CircleShape
-                                            )
-                                            .clickable { selectedBorderColorHex = hex },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (selectedBorderColorHex == hex) {
-                                            Icon(
-                                                Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = Color.Black,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
+                        // Optional Border Color ("No Border" by default)
+                        Text("Sticker Border (Optional)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            item {
+                                FilterChip(
+                                    selected = selectedBorderColorHex.equals("NONE", ignoreCase = true),
+                                    onClick = {
+                                        selectedBorderColorHex = "NONE"
+                                        selectedShape = StickerCutoutShape.CLEAN_BORDERLESS
+                                    },
+                                    leadingIcon = { Icon(Icons.Default.Block, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                                    label = { Text("No Border") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = ElectricCyan,
+                                        selectedLabelColor = Color(0xFF031F24)
+                                    )
+                                )
+                            }
+                            items(textSwatches.take(6)) { (hex, color) ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(color)
+                                        .border(
+                                            width = if (selectedBorderColorHex == hex) 3.dp else 1.dp,
+                                            color = if (selectedBorderColorHex == hex) CyberGold else MaterialTheme.colorScheme.outline,
+                                            shape = CircleShape
+                                        )
+                                        .clickable {
+                                            selectedBorderColorHex = hex
+                                            if (selectedShape == StickerCutoutShape.CLEAN_BORDERLESS) {
+                                                selectedShape = StickerCutoutShape.ROUNDED_BADGE
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (selectedBorderColorHex == hex) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = Color.Black,
+                                            modifier = Modifier.size(15.dp)
+                                        )
                                     }
                                 }
                             }
                         }
 
                         // Interactive Animation FX
-                        Text("Tap Animation FX", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                        Text("Tap Animation FX", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(StickerAnimationStyle.entries) { anim ->
                                 FilterChip(
@@ -1053,122 +1152,8 @@ fun AiStudioScreen(
                             }
                         }
 
-                        // Real Original Meme Audio Selector (Genuine MP3 clips, NO robotic AI audio)
-                        Text("Original Real Meme Audio", style = MaterialTheme.typography.labelLarge, color = CyberGold)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(MemeSoundEffect.entries) { sfx ->
-                                FilterChip(
-                                    selected = selectedSoundEffect == sfx,
-                                    onClick = {
-                                        selectedSoundEffect = sfx
-                                        onPreviewVoice("", "", sfx.key)
-                                    },
-                                    label = { Text(RealMemeAudioEngine.displayTitleForKey(sfx.key)) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = CyberGold,
-                                        selectedLabelColor = Color(0xFF1A1200)
-                                    )
-                                )
-                            }
-                        }
-
-                        // Voice Drop Studio (TTS, Real MP3/WAV Import, or Custom Mic Recording)
-                        Text("Voiced Drop or Import Real MP3/WAV", style = MaterialTheme.typography.labelLarge, color = CyberGold)
-                        OutlinedTextField(
-                            value = voiceScript,
-                            onValueChange = { voiceScript = it },
-                            label = { Text("Spoken Vinglish Line (TTS)") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("voice_script_input"),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    if (isRecordingVoice) {
-                                        onStopVoiceRecord()
-                                    } else {
-                                        val hasMic = ContextCompat.checkSelfPermission(
-                                            context,
-                                            Manifest.permission.RECORD_AUDIO
-                                        ) == PackageManager.PERMISSION_GRANTED
-                                        if (hasMic) {
-                                            onStartVoiceRecord()
-                                        } else {
-                                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        }
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("record_voice_btn"),
-                                shape = RoundedCornerShape(13.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isRecordingVoice) DangerRed else CyberGold.copy(alpha = 0.7f)
-                                ),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = if (isRecordingVoice) DangerRed else CyberGold
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = if (isRecordingVoice) Icons.Default.Stop else Icons.Default.Mic,
-                                    contentDescription = "Record voice",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = when {
-                                        isRecordingVoice -> "Stop Rec"
-                                        !recordedVoicePath.isNullOrBlank() -> "Re-Record Voice"
-                                        else -> "Record My Voice"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    audioPickerLauncher.launch(arrayOf("audio/*"))
-                                },
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("import_real_audio_btn"),
-                                shape = RoundedCornerShape(13.dp),
-                                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.7f)),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan)
-                            ) {
-                                Icon(Icons.Default.AudioFile, contentDescription = "Import real audio", modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("MP3/WAV", style = MaterialTheme.typography.labelMedium)
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    onPreviewVoice(voiceScript, recordedVoicePath.orEmpty(), selectedSoundEffect.key)
-                                },
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("preview_voice_btn"),
-                                shape = RoundedCornerShape(13.dp),
-                                border = BorderStroke(1.dp, WhatsAppEmerald.copy(alpha = 0.6f)),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = WhatsAppEmerald)
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Test voice", modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Test", style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-
                         // Target Pack Selector
-                        Text("Save Into Pack", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                        Text("Save Into Pack", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             item {
                                 FilterChip(
@@ -1197,22 +1182,12 @@ fun AiStudioScreen(
                             )
                         }
 
-                        Text(
-                            text = "Every custom sticker is auto-stamped with 'made by SIGMAOG1' & formatted for WhatsApp (512×512 WebP).",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CyberGold
-                        )
-
                         Button(
                             onClick = {
                                 val bmp = activeBitmap
                                 if (bmp == null) {
                                     onShowMessage(
-                                        if (selectedTab == 0) {
-                                            "Generate an AI sticker first!"
-                                        } else {
-                                            "Pick a photo from your gallery first!"
-                                        }
+                                        if (isAiTab) "Generate an AI sticker first!" else "Pick a photo from your gallery first!"
                                     )
                                 } else {
                                     onSaveAndAddToWhatsApp(
@@ -1224,11 +1199,10 @@ fun AiStudioScreen(
                                         captionBottom,
                                         selectedTextColorHex,
                                         selectedBorderColorHex,
-                                        voiceScript,
-                                        recordedVoicePath.orEmpty(),
                                         "🔥,😎",
                                         selectedAnimation,
-                                        selectedSoundEffect.key
+                                        selectedTextPosition,
+                                        textSizeScale
                                     )
                                 }
                             },
@@ -1255,11 +1229,7 @@ fun AiStudioScreen(
                                 val bmp = activeBitmap
                                 if (bmp == null) {
                                     onShowMessage(
-                                        if (selectedTab == 0) {
-                                            "Generate an AI sticker first!"
-                                        } else {
-                                            "Pick a photo from your gallery first!"
-                                        }
+                                        if (isAiTab) "Generate an AI sticker first!" else "Pick a photo from your gallery first!"
                                     )
                                 } else {
                                     onSaveSticker(
@@ -1271,11 +1241,10 @@ fun AiStudioScreen(
                                         captionBottom,
                                         selectedTextColorHex,
                                         selectedBorderColorHex,
-                                        voiceScript,
-                                        recordedVoicePath.orEmpty(),
                                         "🔥,😎",
                                         selectedAnimation,
-                                        selectedSoundEffect.key
+                                        selectedTextPosition,
+                                        textSizeScale
                                     )
                                 }
                             },

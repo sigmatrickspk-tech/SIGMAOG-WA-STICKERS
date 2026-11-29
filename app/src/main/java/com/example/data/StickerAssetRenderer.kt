@@ -208,7 +208,47 @@ class StickerAssetRenderer(private val context: Context) {
     }
 
     /**
-     * Renders a user photo or AI-generated bitmap with die-cut sticker border and optional Vinglish text.
+     * Renders a bitmap cleanly onto a 512x512 transparent WebP canvas with ZERO outer frame/box.
+     * Ideal for internet-sourced stickers, imported WhatsApp stickers, and admin-uploaded photos.
+     */
+    fun renderCleanBorderlessBitmapToWebP(
+        sourceBitmap: Bitmap,
+        packId: String,
+        fileName: String,
+        topCaption: String = "",
+        bottomCaption: String = "",
+        textColorHex: String = "#FFFFFF",
+        textPosition: EditorTextPosition = EditorTextPosition.BOTTOM,
+        textSizeScale: Float = 1f,
+        includeWatermark: Boolean = false
+    ): File {
+        val outFile = getStickerFile(packId, fileName)
+        val out = Bitmap.createBitmap(STICKER_SIZE, STICKER_SIZE, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val fitted = centerFitTransparentBitmap(sourceBitmap, STICKER_SIZE, STICKER_SIZE, marginPx = 8)
+        canvas.drawBitmap(fitted, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        fitted.recycle()
+
+        drawCustomCaptions(
+            canvas = canvas,
+            topCaption = topCaption,
+            bottomCaption = bottomCaption,
+            textColorHex = textColorHex,
+            textPosition = textPosition,
+            textSizeScale = textSizeScale,
+            reserveWatermarkSpace = includeWatermark
+        )
+
+        if (includeWatermark) {
+            drawSigmaWatermark(canvas)
+        }
+        writeWhatsAppWebP(out, outFile)
+        out.recycle()
+        return outFile
+    }
+
+    /**
+     * Renders a user photo or AI-generated bitmap with optional die-cut sticker border and customizable text.
      */
     fun renderBitmapStickerToWebP(
         sourceBitmap: Bitmap,
@@ -218,7 +258,9 @@ class StickerAssetRenderer(private val context: Context) {
         topCaption: String,
         bottomCaption: String,
         textColorHex: String = "#FFFFFF",
-        borderColorHex: String = "#FFFFFF"
+        borderColorHex: String = "NONE",
+        textPosition: EditorTextPosition = EditorTextPosition.BOTTOM,
+        textSizeScale: Float = 1f
     ): File {
         val outFile = getStickerFile(packId, fileName)
         val composed = composeCustomBitmapSticker(
@@ -227,7 +269,9 @@ class StickerAssetRenderer(private val context: Context) {
             topCaption = topCaption,
             bottomCaption = bottomCaption,
             textColorHex = textColorHex,
-            borderColorHex = borderColorHex
+            borderColorHex = borderColorHex,
+            textPosition = textPosition,
+            textSizeScale = textSizeScale
         )
         writeWhatsAppWebP(composed, outFile)
         composed.recycle()
@@ -450,95 +494,213 @@ class StickerAssetRenderer(private val context: Context) {
         topCaption: String,
         bottomCaption: String,
         textColorHex: String = "#FFFFFF",
-        borderColorHex: String = "#FFFFFF"
+        borderColorHex: String = "NONE",
+        textPosition: EditorTextPosition = EditorTextPosition.BOTTOM,
+        textSizeScale: Float = 1f
     ): Bitmap {
         val out = Bitmap.createBitmap(STICKER_SIZE, STICKER_SIZE, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
-        val pad = 26f
-        val innerRect = RectF(pad, pad, STICKER_SIZE - pad, STICKER_SIZE - pad)
-        val shapePath = buildCutoutPath(innerRect, shape)
+        val isBorderless = shape == StickerCutoutShape.CLEAN_BORDERLESS ||
+            borderColorHex.equals("NONE", ignoreCase = true) ||
+            borderColorHex.isBlank()
 
-        // Subtle outer drop shadow + thick vinyl die-cut white/neon border
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 22f
-            strokeJoin = Paint.Join.ROUND
-            color = runCatching { Color.parseColor(borderColorHex) }.getOrDefault(Color.WHITE)
-        }
-        canvas.drawPath(shapePath, borderPaint)
+        if (isBorderless) {
+            val fitted = centerFitTransparentBitmap(source, STICKER_SIZE, STICKER_SIZE, marginPx = 8)
+            canvas.drawBitmap(fitted, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            fitted.recycle()
+        } else {
+            val pad = 26f
+            val innerRect = RectF(pad, pad, STICKER_SIZE - pad, STICKER_SIZE - pad)
+            val shapePath = buildCutoutPath(innerRect, shape)
 
-        // Clipped photo/AI artwork
-        val cropped = centerCropBitmap(source, STICKER_SIZE, STICKER_SIZE)
-        val saveCount = canvas.save()
-        canvas.clipPath(shapePath)
-        canvas.drawBitmap(cropped, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-
-        // Slight bottom dark scrim if caption exists so Vinglish text pops sharply
-        if (bottomCaption.isNotBlank()) {
-            val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(
-                    0f, STICKER_SIZE * 0.60f, 0f, STICKER_SIZE.toFloat(),
-                    Color.TRANSPARENT, Color.argb(210, 10, 14, 22),
-                    Shader.TileMode.CLAMP
-                )
+            val resolvedBorderColor = runCatching { Color.parseColor(borderColorHex) }.getOrDefault(Color.WHITE)
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 20f
+                strokeJoin = Paint.Join.ROUND
+                color = resolvedBorderColor
             }
-            canvas.drawRect(0f, STICKER_SIZE * 0.58f, STICKER_SIZE.toFloat(), STICKER_SIZE.toFloat(), scrimPaint)
-        }
-        if (topCaption.isNotBlank()) {
-            val topScrim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(
-                    0f, 0f, 0f, STICKER_SIZE * 0.34f,
-                    Color.argb(190, 10, 14, 22), Color.TRANSPARENT,
-                    Shader.TileMode.CLAMP
-                )
-            }
-            canvas.drawRect(0f, 0f, STICKER_SIZE.toFloat(), STICKER_SIZE * 0.34f, topScrim)
-        }
-        canvas.restoreToCount(saveCount)
-        cropped.recycle()
+            canvas.drawPath(shapePath, borderPaint)
 
-        // Re-stroke inner edge cleanly
-        val crispStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 10f
-            color = runCatching { Color.parseColor(borderColorHex) }.getOrDefault(Color.WHITE)
+            val cropped = centerCropBitmap(source, STICKER_SIZE, STICKER_SIZE)
+            val saveCount = canvas.save()
+            canvas.clipPath(shapePath)
+            canvas.drawBitmap(cropped, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            canvas.restoreToCount(saveCount)
+            cropped.recycle()
+
+            val crispStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 8f
+                color = resolvedBorderColor
+            }
+            canvas.drawPath(shapePath, crispStroke)
         }
-        canvas.drawPath(shapePath, crispStroke)
+
+        drawCustomCaptions(
+            canvas = canvas,
+            topCaption = topCaption,
+            bottomCaption = bottomCaption,
+            textColorHex = textColorHex,
+            textPosition = textPosition,
+            textSizeScale = textSizeScale,
+            reserveWatermarkSpace = false
+        )
+
+        return out
+    }
+
+    private fun drawCustomCaptions(
+        canvas: Canvas,
+        topCaption: String,
+        bottomCaption: String,
+        textColorHex: String,
+        textPosition: EditorTextPosition,
+        textSizeScale: Float,
+        reserveWatermarkSpace: Boolean
+    ) {
+        val cleanTop = topCaption.trim()
+        val cleanBottom = bottomCaption.trim()
+        if (cleanTop.isBlank() && cleanBottom.isBlank()) return
 
         val textColor = runCatching { Color.parseColor(textColorHex) }.getOrDefault(Color.WHITE)
-        if (topCaption.isNotBlank()) {
-            drawFittedOutlinedMemeText(
-                canvas = canvas,
-                text = topCaption.uppercase(),
-                x = 40f,
-                anchorY = 44f,
-                anchorFromBottom = false,
-                width = STICKER_SIZE - 80,
-                fillColor = textColor,
-                startTextSizePx = 44f,
-                minTextSizePx = 24f,
-                maxLines = 2,
-                maxHeightPx = 92f
-            )
-        }
-        if (bottomCaption.isNotBlank()) {
-            drawFittedOutlinedMemeText(
-                canvas = canvas,
-                text = bottomCaption.uppercase(),
-                x = 40f,
-                anchorY = 454f,
-                anchorFromBottom = true,
-                width = STICKER_SIZE - 80,
-                fillColor = textColor,
-                startTextSizePx = 42f,
-                minTextSizePx = 24f,
-                maxLines = 2,
-                maxHeightPx = 88f
-            )
-        }
+        val clampedScale = textSizeScale.coerceIn(0.65f, 1.55f)
+        val primarySize = (46f * clampedScale).coerceIn(26f, 74f)
+        val secondarySize = (40f * clampedScale).coerceIn(24f, 66f)
+        val bottomAnchorY = if (reserveWatermarkSpace) 454f else 486f
 
-        drawSigmaWatermark(canvas)
-        return out
+        if (cleanTop.isNotBlank() && cleanBottom.isNotBlank()) {
+            // Both captions provided: primary placement follows textPosition, secondary takes complementary slot
+            when (textPosition) {
+                EditorTextPosition.TOP -> {
+                    val h = drawFittedOutlinedMemeText(
+                        canvas = canvas,
+                        text = cleanTop.uppercase(),
+                        x = 32f,
+                        anchorY = 28f,
+                        anchorFromBottom = false,
+                        width = STICKER_SIZE - 64,
+                        fillColor = textColor,
+                        startTextSizePx = primarySize,
+                        minTextSizePx = 22f,
+                        maxLines = 2,
+                        maxHeightPx = 110f
+                    )
+                    drawFittedOutlinedMemeText(
+                        canvas = canvas,
+                        text = cleanBottom.uppercase(),
+                        x = 32f,
+                        anchorY = (36f + h).coerceAtMost(240f),
+                        anchorFromBottom = false,
+                        width = STICKER_SIZE - 64,
+                        fillColor = textColor,
+                        startTextSizePx = secondarySize,
+                        minTextSizePx = 20f,
+                        maxLines = 2,
+                        maxHeightPx = 96f
+                    )
+                }
+                EditorTextPosition.CENTER -> {
+                    val h = drawFittedOutlinedMemeText(
+                        canvas = canvas,
+                        text = cleanTop.uppercase(),
+                        x = 32f,
+                        anchorY = 186f,
+                        anchorFromBottom = false,
+                        width = STICKER_SIZE - 64,
+                        fillColor = textColor,
+                        startTextSizePx = primarySize,
+                        minTextSizePx = 22f,
+                        maxLines = 2,
+                        maxHeightPx = 104f
+                    )
+                    drawFittedOutlinedMemeText(
+                        canvas = canvas,
+                        text = cleanBottom.uppercase(),
+                        x = 32f,
+                        anchorY = (196f + h).coerceAtMost(356f),
+                        anchorFromBottom = false,
+                        width = STICKER_SIZE - 64,
+                        fillColor = textColor,
+                        startTextSizePx = secondarySize,
+                        minTextSizePx = 20f,
+                        maxLines = 2,
+                        maxHeightPx = 96f
+                    )
+                }
+                EditorTextPosition.BOTTOM -> {
+                    drawFittedOutlinedMemeText(
+                        canvas = canvas,
+                        text = cleanTop.uppercase(),
+                        x = 32f,
+                        anchorY = 30f,
+                        anchorFromBottom = false,
+                        width = STICKER_SIZE - 64,
+                        fillColor = textColor,
+                        startTextSizePx = primarySize,
+                        minTextSizePx = 22f,
+                        maxLines = 2,
+                        maxHeightPx = 104f
+                    )
+                    drawFittedOutlinedMemeText(
+                        canvas = canvas,
+                        text = cleanBottom.uppercase(),
+                        x = 32f,
+                        anchorY = bottomAnchorY,
+                        anchorFromBottom = true,
+                        width = STICKER_SIZE - 64,
+                        fillColor = textColor,
+                        startTextSizePx = secondarySize,
+                        minTextSizePx = 22f,
+                        maxLines = 2,
+                        maxHeightPx = 104f
+                    )
+                }
+            }
+        } else {
+            val singleText = cleanTop.ifBlank { cleanBottom }.uppercase()
+            when (textPosition) {
+                EditorTextPosition.TOP -> drawFittedOutlinedMemeText(
+                    canvas = canvas,
+                    text = singleText,
+                    x = 32f,
+                    anchorY = 30f,
+                    anchorFromBottom = false,
+                    width = STICKER_SIZE - 64,
+                    fillColor = textColor,
+                    startTextSizePx = primarySize,
+                    minTextSizePx = 22f,
+                    maxLines = 2,
+                    maxHeightPx = 120f
+                )
+                EditorTextPosition.CENTER -> drawFittedOutlinedMemeText(
+                    canvas = canvas,
+                    text = singleText,
+                    x = 32f,
+                    anchorY = 220f,
+                    anchorFromBottom = false,
+                    width = STICKER_SIZE - 64,
+                    fillColor = textColor,
+                    startTextSizePx = primarySize,
+                    minTextSizePx = 22f,
+                    maxLines = 2,
+                    maxHeightPx = 120f
+                )
+                EditorTextPosition.BOTTOM -> drawFittedOutlinedMemeText(
+                    canvas = canvas,
+                    text = singleText,
+                    x = 32f,
+                    anchorY = bottomAnchorY,
+                    anchorFromBottom = true,
+                    width = STICKER_SIZE - 64,
+                    fillColor = textColor,
+                    startTextSizePx = primarySize,
+                    minTextSizePx = 22f,
+                    maxLines = 2,
+                    maxHeightPx = 120f
+                )
+            }
+        }
     }
 
     /**
@@ -558,9 +720,12 @@ class StickerAssetRenderer(private val context: Context) {
         val accent = runCatching { Color.parseColor(accentColorHex) }
             .getOrDefault(Color.parseColor("#25D366"))
         val secondary = when (style) {
+            StickerAiStyle.CARTOON_3D -> Color.parseColor("#FFB300")
             StickerAiStyle.DESI_COMIC -> Color.parseColor("#FFB300")
             StickerAiStyle.NEON_3D -> Color.parseColor("#00E5FF")
             StickerAiStyle.CHIBI_ANIME -> Color.parseColor("#FF3B8D")
+            StickerAiStyle.PIXEL_ART -> Color.parseColor("#A855F7")
+            StickerAiStyle.WATERCOLOR -> Color.parseColor("#38BDF8")
             StickerAiStyle.RETRO_BOLLY -> Color.parseColor("#FF6D00")
             StickerAiStyle.SIGMA_MINIMAL -> Color.parseColor("#25D366")
         }
@@ -1100,6 +1265,7 @@ class StickerAssetRenderer(private val context: Context) {
     private fun buildCutoutPath(rect: RectF, shape: StickerCutoutShape): Path {
         return Path().apply {
             when (shape) {
+                StickerCutoutShape.CLEAN_BORDERLESS -> addRect(rect, Path.Direction.CW)
                 StickerCutoutShape.ROUNDED_BADGE -> addRoundRect(rect, 84f, 84f, Path.Direction.CW)
                 StickerCutoutShape.CIRCLE -> addOval(rect, Path.Direction.CW)
                 StickerCutoutShape.SQUIRCLE -> addRoundRect(rect, 145f, 145f, Path.Direction.CW)
@@ -1124,6 +1290,30 @@ class StickerAssetRenderer(private val context: Context) {
         val resId = context.resources.getIdentifier(name, "drawable", context.packageName)
         if (resId == 0) return null
         return runCatching { BitmapFactory.decodeResource(context.resources, resId) }.getOrNull()
+    }
+
+    private fun centerFitTransparentBitmap(
+        src: Bitmap,
+        targetW: Int,
+        targetH: Int,
+        marginPx: Int = 8
+    ): Bitmap {
+        val dest = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(dest)
+        val availW = (targetW - marginPx * 2).coerceAtLeast(1).toFloat()
+        val availH = (targetH - marginPx * 2).coerceAtLeast(1).toFloat()
+        val scale = min(availW / src.width.coerceAtLeast(1).toFloat(), availH / src.height.coerceAtLeast(1).toFloat())
+        val drawW = src.width * scale
+        val drawH = src.height * scale
+        val left = (targetW - drawW) / 2f
+        val top = (targetH - drawH) / 2f
+        canvas.drawBitmap(
+            src,
+            null,
+            RectF(left, top, left + drawW, top + drawH),
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        )
+        return dest
     }
 
     private fun centerCropBitmap(src: Bitmap, targetW: Int, targetH: Int): Bitmap {
